@@ -143,6 +143,7 @@ export default function App() {
   const [editingExpense, setEditingExpense] = useState(null);
   const [defaultModalFriendId, setDefaultModalFriendId] = useState(null);
   const [addFriendOpen, setAddFriendOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
   const pulseTimersRef = useRef([]);
@@ -670,13 +671,15 @@ export default function App() {
       try {
         setCloudSyncing(true);
         const created = await addCloudFriend(session.user.id, newFriend);
-        setCloudFriends((prev) => [...prev, created]);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
         triggerPulse(null, [created.id]);
         showToast(
           created.isShadow ? '👤 SHADOW PROFILE CREATED' : '✨ FRIEND LINKED',
           created.isShadow
-            ? `${created.name} (${created.handle}) added as Shadow Profile. Will auto-link on signup.`
-            : `${created.name} matched an existing SplitFeed user and linked!`
+            ? `${created.name} (${created.handle}) added as Shadow Profile.`
+            : `${created.name} linked two-way in real time!`
         );
       } catch (err) {
         if (isSchemaMissingError(err)) {
@@ -1077,13 +1080,24 @@ export default function App() {
                   <h2 className="font-pixel text-xs text-zinc-300">
                     Friends ({friends.length})
                   </h2>
-                  <button
-                    type="button"
-                    onClick={() => setAddFriendOpen(true)}
-                    className="text-xs font-medium text-zinc-300 hover:text-white"
-                  >
-                    + Add
-                  </button>
+                  <div className="flex items-center gap-3">
+                    {isCloudActive && (
+                      <button
+                        type="button"
+                        onClick={() => setEditProfileOpen(true)}
+                        className="text-xs font-medium text-zinc-400 hover:text-white"
+                      >
+                        My Profile
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setAddFriendOpen(true)}
+                      className="text-xs font-medium text-zinc-300 hover:text-white"
+                    >
+                      + Add
+                    </button>
+                  </div>
                 </div>
 
                 {friends.length === 0 ? (
@@ -1238,7 +1252,27 @@ export default function App() {
         isOpen={addFriendOpen}
         onClose={() => setAddFriendOpen(false)}
         onAddFriend={handleAddFriend}
+        isCloudActive={isCloudActive}
       />
+
+      {editProfileOpen && isCloudActive && (
+        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80">
+          <OnboardingModal
+            initialEmail={session?.user?.email || cloudProfile?.email || ''}
+            initialPhone={cloudProfile?.phone || session?.user?.phone || ''}
+            initialName={cloudProfile?.display_name || ''}
+            initialHandle={cloudProfile?.handle || ''}
+            initialAvatarId={cloudProfile?.avatar_id || 'prism'}
+            initialAccentColor={cloudProfile?.accent_color || '#CCFF00'}
+            isEditing
+            onClose={() => setEditProfileOpen(false)}
+            onComplete={async (fields) => {
+              await handleCompleteOnboarding(fields);
+              setEditProfileOpen(false);
+            }}
+          />
+        </div>
+      )}
 
       <NotificationCenterModal
         isOpen={notifModalOpen}

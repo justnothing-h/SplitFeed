@@ -1,20 +1,65 @@
-import React, { useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Search, Check, UserPlus } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FUNKY_AVATARS, ACCENT_COLORS } from '../data/demoData.js';
+import { searchRegisteredUsers } from '../lib/cloudAdapter.js';
 
-export function AddFriendModal({ isOpen, onClose, onAddFriend }) {
+/**
+ * Add Friend Modal:
+ * - In Cloud Mode: searches live registered SplitFeed users first (zero-typo linking + automatic 2-way sync!)
+ * - Fallback: create a Shadow Profile for friends who haven't joined yet.
+ */
+export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = false }) {
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [avatarId, setAvatarId] = useState('alien');
-  const [accentColor, setAccentColor] = useState('#00F0FF');
+  const [accentColor, setAccentColor] = useState('#E4E4E7');
+  const [directoryQuery, setDirectoryQuery] = useState('');
+  const [directoryResults, setDirectoryResults] = useState([]);
+  const [searching, setSearching] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !isCloudActive) {
+      setDirectoryResults([]);
+      return;
+    }
+
+    let cancelled = false;
+    setSearching(true);
+    const timer = setTimeout(async () => {
+      const results = await searchRegisteredUsers(directoryQuery);
+      if (!cancelled) {
+        setDirectoryResults(results);
+        setSearching(false);
+      }
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, isCloudActive, directoryQuery]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSelectRegistered = async (userRow) => {
+    if (userRow.alreadyAdded) return;
+    await onAddFriend({
+      id: `friend-${Date.now()}`,
+      name: userRow.displayName,
+      handle: userRow.contactHint || userRow.handle,
+      avatarId: userRow.avatarId,
+      accentColor: userRow.accentColor,
+      linkedUserId: userRow.userId,
+    });
+    setDirectoryQuery('');
+    onClose();
+  };
+
+  const handleSubmitShadow = async (e) => {
     e.preventDefault();
     if (!name.trim()) return;
-    onAddFriend({
+    await onAddFriend({
       id: `friend-${Date.now()}`,
       name: name.trim(),
       handle: handle.trim() || `@${name.trim().toLowerCase().replace(/\s+/g, '')}`,
@@ -28,129 +73,171 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend }) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="animate-sheet-up w-full max-w-md rounded-t-2xl border border-[#232736] bg-[#0E1017] p-4 shadow-2xl sm:rounded-2xl">
-        <div className="flex items-center justify-between border-b border-[#232736] pb-3">
+      <div className="animate-sheet-up max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/10 bg-[#0F1013] p-4 shadow-2xl sm:rounded-2xl">
+        <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
-            <span className="font-mono-num text-[10px] font-bold uppercase tracking-widest text-[#00F0FF]">
-              NEW STORY NODE
+            <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
+              {isCloudActive ? 'VERIFIED DIRECTORY OR SHADOW' : 'NEW FRIEND'}
             </span>
             <h2 className="font-display text-lg font-bold text-white">+ Add Friend</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#232736] bg-[#141722] p-1.5 text-slate-400 hover:text-white"
+            className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="mt-4 space-y-4">
-          {/* Live Logo Preview */}
-          <div className="flex items-center gap-4 rounded-xl border border-[#232736] bg-[#12141D] p-3">
-            <div
-              className="rounded-full p-[3px]"
-              style={{ border: `2px dashed ${accentColor}` }}
-            >
-              <FunkyLogo avatarId={avatarId} accentColor={accentColor} size={52} />
+        {/* Live Registered Users Directory (Cloud Mode) */}
+        {isCloudActive && (
+          <div className="mt-4 space-y-2.5 border-b border-white/[0.06] pb-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+              <input
+                type="text"
+                value={directoryQuery}
+                onChange={(e) => setDirectoryQuery(e.target.value)}
+                placeholder="Search registered friends by name, @handle, email..."
+                autoFocus
+                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] py-2 pl-8 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+              />
             </div>
-            <div>
-              <p className="text-sm font-bold text-white">{name.trim() || 'Friend Name'}</p>
-              <p className="font-mono-num text-[11px] text-slate-400">
-                {handle.trim() || '+91 98XXX XXXXX'}
-              </p>
-              <span className="mt-1 inline-block rounded-full border border-[#2A3042] bg-[#1A1D29] px-2 py-0.5 font-mono-num text-[10px] text-slate-400">
-                ₹0
-              </span>
+
+            <div className="max-h-44 space-y-1.5 overflow-y-auto">
+              {searching ? (
+                <p className="py-2 text-center font-mono-num text-[10px] text-zinc-500">
+                  SEARCHING...
+                </p>
+              ) : directoryResults.length === 0 ? (
+                <p className="py-2 text-center text-[11px] text-zinc-500">
+                  No registered user matched. Add them as a Shadow Profile below.
+                </p>
+              ) : (
+                directoryResults.map((u) => (
+                  <div
+                    key={u.userId}
+                    className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#141518] px-3 py-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <FunkyLogo
+                        avatarId={u.avatarId}
+                        accentColor={u.accentColor}
+                        size={30}
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-white">
+                          {u.displayName}
+                        </p>
+                        <p className="truncate font-mono-num text-[10px] text-zinc-400">
+                          {u.handle}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={u.alreadyAdded}
+                      onClick={() => handleSelectRegistered(u)}
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 font-mono-num text-[10px] font-bold ${
+                        u.alreadyAdded
+                          ? 'bg-white/[0.05] text-zinc-500'
+                          : 'bg-white text-[#0A0A0C] hover:opacity-90'
+                      }`}
+                    >
+                      {u.alreadyAdded ? (
+                        <>
+                          <Check className="h-3 w-3" /> ADDED
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="h-3 w-3" /> ADD
+                        </>
+                      )}
+                    </button>
+                  </div>
+                ))
+              )}
             </div>
           </div>
+        )}
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {/* Shadow / Local Friend Form */}
+        <form onSubmit={handleSubmitShadow} className="mt-4 space-y-3.5">
+          {isCloudActive && (
+            <p className="font-mono-num text-[10px] uppercase tracking-wider text-zinc-500">
+              OR CREATE SHADOW PROFILE
+            </p>
+          )}
+
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-bold uppercase text-slate-400">
-                FRIEND NAME *
+              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
+                NAME *
               </label>
               <input
                 type="text"
-                placeholder="e.g., Rohan"
+                placeholder="Rohan"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
-                autoFocus
-                className="w-full rounded-lg border border-[#232736] bg-[#12141D] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-[#00F0FF] focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
               />
             </div>
             <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-bold uppercase text-slate-400">
+              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
                 PHONE, EMAIL OR @HANDLE
               </label>
               <input
                 type="text"
-                placeholder="+91 98765 43210 or email"
+                placeholder="9876543210 or email"
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
-                className="w-full rounded-lg border border-[#232736] bg-[#12141D] px-3 py-2 font-mono-num text-xs text-white placeholder:text-slate-500 focus:border-[#00F0FF] focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
               />
             </div>
           </div>
 
-          <p className="rounded-lg border border-[#232736] bg-[#12141D] px-3 py-2 text-[11px] leading-snug text-slate-400">
-            <span className="font-mono-num font-bold text-[#00F0FF]">SHADOW PROFILE READY:</span>{' '}
-            Add anyone even if they haven&apos;t signed up yet. Their ledger auto-links when they
-            log in with this phone, email, or handle.
-          </p>
-
-          {/* Funky Minimal Logo Picker */}
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-bold uppercase text-slate-400">
-              PICK FUNKY MINIMAL LOGO
-            </label>
-            <div className="grid grid-cols-4 gap-2">
-              {FUNKY_AVATARS.map((av) => (
-                <button
-                  key={av.id}
-                  type="button"
-                  onClick={() => setAvatarId(av.id)}
-                  className={`flex flex-col items-center gap-1 rounded-xl border p-2 transition-all ${
-                    avatarId === av.id
-                      ? 'border-[#00F0FF] bg-[#00F0FF]/10'
-                      : 'border-[#232736] bg-[#12141D] hover:border-slate-600'
-                  }`}
-                >
-                  <FunkyLogo avatarId={av.id} accentColor={accentColor} size={32} />
-                  <span className="font-mono-num text-[9px] text-slate-300">{av.label}</span>
-                </button>
-              ))}
-            </div>
+          <div className="grid grid-cols-4 gap-2">
+            {FUNKY_AVATARS.map((av) => (
+              <button
+                key={av.id}
+                type="button"
+                onClick={() => setAvatarId(av.id)}
+                className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition-colors ${
+                  avatarId === av.id
+                    ? 'border-white bg-white/[0.06]'
+                    : 'border-white/[0.06] bg-[#141518]'
+                }`}
+              >
+                <FunkyLogo avatarId={av.id} accentColor={accentColor} size={26} />
+                <span className="font-mono-num text-[8.5px] text-zinc-400">{av.label}</span>
+              </button>
+            ))}
           </div>
 
-          {/* Accent Color Picker */}
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-bold uppercase text-slate-400">
-              ACCENT COLOR
-            </label>
-            <div className="flex items-center gap-2.5">
-              {ACCENT_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => setAccentColor(color)}
-                  className={`h-8 w-8 rounded-full border-2 transition-transform ${
-                    accentColor === color ? 'scale-110 border-white' : 'border-transparent'
-                  }`}
-                  style={{ backgroundColor: color }}
-                  aria-label={`Select color ${color}`}
-                />
-              ))}
-            </div>
+          <div className="flex items-center gap-2">
+            {ACCENT_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => setAccentColor(color)}
+                className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                  accentColor === color ? 'scale-110 border-white' : 'border-transparent'
+                }`}
+                style={{ backgroundColor: color }}
+                aria-label={`Select color ${color}`}
+              />
+            ))}
           </div>
 
           <button
             type="submit"
             disabled={!name.trim()}
-            className="brutal-btn w-full rounded-xl border border-[#00F0FF] bg-[#00F0FF] py-3 font-display text-sm font-bold uppercase tracking-wider text-[#090A0F] shadow-[3px_3px_0px_#232736] disabled:opacity-50"
+            className="brutal-btn w-full rounded-xl bg-white py-2.5 font-display text-xs font-bold uppercase tracking-wider text-[#0A0A0C] disabled:opacity-40"
           >
-            Add Friend to Stories
+            Add Friend
           </button>
         </form>
       </div>

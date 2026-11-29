@@ -123,6 +123,32 @@ export async function fetchMyProfile(userId) {
   return data;
 }
 
+export async function checkHandleAvailable(handle) {
+  if (!supabase || !handle?.trim()) return false;
+  const { data, error } = await supabase.rpc('check_handle_available', {
+    p_handle: handle.trim(),
+  });
+  if (error) return true;
+  return Boolean(data);
+}
+
+export async function searchRegisteredUsers(query = '') {
+  if (!supabase) return [];
+  const { data, error } = await supabase.rpc('search_registered_users', {
+    p_query: query.trim(),
+  });
+  if (error) return [];
+  return (data || []).map((row) => ({
+    userId: row.user_id,
+    displayName: row.display_name,
+    handle: row.handle,
+    avatarId: row.avatar_id || 'orb',
+    accentColor: row.accent_color || '#E4E4E7',
+    contactHint: row.contact_hint || row.handle,
+    alreadyAdded: Boolean(row.already_added),
+  }));
+}
+
 export async function completeOnboardingProfile(userId, fields) {
   if (!supabase) throw new Error('Supabase not configured');
 
@@ -143,7 +169,19 @@ export async function completeOnboardingProfile(userId, fields) {
     .select('*')
     .single();
 
-  if (updateErr) throw updateErr;
+  if (updateErr) {
+    if (updateErr.code === '23505') {
+      const msg = String(updateErr.message || '').toLowerCase();
+      if (msg.includes('phone')) {
+        throw new Error('That phone number is already registered to another account.');
+      }
+      if (msg.includes('handle')) {
+        throw new Error('That @handle is already taken. Please choose another.');
+      }
+      throw new Error('Handle, phone, or email is already registered to another account.');
+    }
+    throw updateErr;
+  }
 
   let claimedCount = 0;
   const { data: claimRes, error: claimErr } = await supabase.rpc('claim_shadow_profiles');
@@ -248,19 +286,29 @@ export async function markAllCloudNotificationsRead(currentUserId) {
 export async function addCloudFriend(currentUserId, friendInput) {
   if (!supabase) throw new Error('Supabase not configured');
 
+  const payload = {
+    owner_id: currentUserId,
+    name: friendInput.name.trim(),
+    contact_value: friendInput.handle.trim(),
+    avatar_id: friendInput.avatarId,
+    accent_color: friendInput.accentColor,
+  };
+  if (friendInput.linkedUserId) {
+    payload.linked_user_id = friendInput.linkedUserId;
+  }
+
   const { data, error } = await supabase
     .from('friends')
-    .insert({
-      owner_id: currentUserId,
-      name: friendInput.name.trim(),
-      contact_value: friendInput.handle.trim(),
-      avatar_id: friendInput.avatarId,
-      accent_color: friendInput.accentColor,
-    })
+    .insert(payload)
     .select('*')
     .single();
 
-  if (error) throw error;
+  if (error) {
+    if (error.code === '23505') {
+      throw new Error(`${friendInput.name} is already in your friends list.`);
+    }
+    throw error;
+  }
   return {
     id: data.id,
     name: data.name,
