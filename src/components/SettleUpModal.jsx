@@ -1,5 +1,4 @@
 import React, { useState, useEffect } from 'react';
-import QRCode from 'qrcode';
 import {
   X,
   Handshake,
@@ -8,7 +7,6 @@ import {
   ExternalLink,
   Copy,
   Check,
-  QrCode,
   Send,
   Lock,
   ShieldCheck,
@@ -47,9 +45,10 @@ function saveLocalUpi(key, vpa) {
 }
 
 /**
- * Phase 4 Verified Settle Up Flow:
- * - UPI / QR settlements are BLOCKED until UPI/QR payment status is explicitly confirmed as successful.
- * - Cash settlements are allowed ONLY for netPaise > 0 (the creditor who fronted/paid the split money).
+ * Phase 4 Verified Settle Up Flow (No QR Code for NPCI / Payment-App Security):
+ * - Pay directly using verified UPI ID (Copy UPI ID / Open UPI App / WhatsApp Request)
+ * - 1-Tap Settlement stays BLOCKED until payment status is explicitly confirmed as done
+ * - Cash settlement ownership belongs solely to the person being paid (netPaise > 0)
  */
 export function SettleUpModal({
   isOpen,
@@ -67,8 +66,7 @@ export function SettleUpModal({
   const [amountInput, setAmountInput] = useState('');
   const [method, setMethod] = useState('upi'); // 'upi' | 'cash'
   const [upiId, setUpiId] = useState('');
-  const [qrDataUrl, setQrDataUrl] = useState('');
-  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedVpa, setCopiedVpa] = useState(false);
   const [upiInitiated, setUpiInitiated] = useState(false);
   const [upiConfirmed, setUpiConfirmed] = useState(false);
   const [cashConfirmed, setCashConfirmed] = useState(false);
@@ -83,7 +81,7 @@ export function SettleUpModal({
       ? friend.upiId || loadSavedUpi(friend.id)
       : user?.upiId || loadSavedUpi('__you__');
     setUpiId(initialVpa || '');
-    setCopiedLink(false);
+    setCopiedVpa(false);
     setUpiInitiated(false);
     setUpiConfirmed(false);
     setCashConfirmed(false);
@@ -91,7 +89,7 @@ export function SettleUpModal({
     setUpiSavedFlash(false);
   }, [isOpen, friend, user?.upiId, absNetPaise, youOweFriend]);
 
-  // Reset payment-done confirmation whenever amount, UPI ID, or method changes
+  // Reset confirmation whenever amount, UPI ID, or method changes
   useEffect(() => {
     setUpiConfirmed(false);
     setCashConfirmed(false);
@@ -121,35 +119,6 @@ export function SettleUpModal({
         })
       : '';
 
-  useEffect(() => {
-    let active = true;
-    if (!upiLink || method !== 'upi') {
-      setQrDataUrl('');
-      return () => {
-        active = false;
-      };
-    }
-
-    QRCode.toDataURL(upiLink, {
-      width: 196,
-      margin: 1,
-      color: {
-        dark: '#0A0A0C',
-        light: '#FFFFFF',
-      },
-    })
-      .then((url) => {
-        if (active) setQrDataUrl(url);
-      })
-      .catch(() => {
-        if (active) setQrDataUrl('');
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [upiLink, method]);
-
   if (!isOpen || !friend || absNetPaise === 0) return null;
 
   const persistUpi = (vpaValue) => {
@@ -170,22 +139,23 @@ export function SettleUpModal({
     setTimeout(() => setUpiSavedFlash(false), 1800);
   };
 
-  const handleCopyUpi = async () => {
-    if (!upiLink) return;
-    persistUpi(upiId);
+  const handleCopyUpiId = async () => {
+    if (!hasValidUpi) return;
+    const cleanVpa = upiId.trim();
+    persistUpi(cleanVpa);
     setUpiInitiated(true);
     try {
-      await navigator.clipboard.writeText(upiLink);
-      setCopiedLink(true);
-      setTimeout(() => setCopiedLink(false), 2000);
+      await navigator.clipboard.writeText(cleanVpa);
+      setCopiedVpa(true);
+      setTimeout(() => setCopiedVpa(false), 2000);
     } catch {
       // Ignore clipboard failure
     }
   };
 
-  const whatsappUrl = upiLink
+  const whatsappUrl = hasValidUpi
     ? `https://wa.me/?text=${encodeURIComponent(
-        `Hey ${friend.name}, please settle ${formatRupees(settlePaise)} on SplitFeed.\nUPI ID: ${upiId.trim()}\nPay link: ${upiLink}`
+        `Hey ${friend.name}, please settle ${formatRupees(settlePaise)} on SplitFeed via UPI ID: ${upiId.trim()}`
       )}`
     : '';
 
@@ -298,7 +268,7 @@ export function SettleUpModal({
             </p>
           </div>
 
-          {/* Method Toggle: UPI / QR vs Creditor-Only Cash */}
+          {/* Method Toggle: Direct UPI Transfer vs Payee-Only Cash */}
           <div className="space-y-1.5">
             <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-[#141518] p-1">
               <button
@@ -308,7 +278,7 @@ export function SettleUpModal({
                   method === 'upi' ? 'bg-white text-[#0A0A0C]' : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                <Smartphone className="h-3.5 w-3.5" /> UPI / QR
+                <Smartphone className="h-3.5 w-3.5" /> UPI Transfer
               </button>
               <button
                 type="button"
@@ -318,8 +288,8 @@ export function SettleUpModal({
                 }}
                 title={
                   cashAllowed
-                    ? 'Mark Cash received (you paid the split)'
-                    : `Only ${friend.name} (who paid) can confirm Cash settlement`
+                    ? 'Mark Cash received (you are being paid)'
+                    : `Ownership belongs solely to ${friend.name} (person being paid)`
                 }
                 className={`flex items-center justify-center gap-1.5 rounded-lg py-2 font-mono-num text-xs font-bold ${
                   !cashAllowed
@@ -339,7 +309,7 @@ export function SettleUpModal({
             </div>
             {!cashAllowed && (
               <p className="px-1 font-mono-num text-[10px] text-zinc-400">
-                Cash ownership belongs solely to <strong className="text-zinc-200">{friend.name}</strong> (the person you are paying). Complete UPI / QR payment below to unlock 1-tap settlement.
+                Cash ownership belongs solely to <strong className="text-zinc-200">{friend.name}</strong> (the person you are paying). Complete direct UPI transfer below to unlock 1-tap settlement.
               </p>
             )}
           </div>
@@ -381,7 +351,7 @@ export function SettleUpModal({
             </div>
           )}
 
-          {/* Real UPI Linking + Live QR Code + Explicit Payment Confirmation Gate */}
+          {/* Direct UPI ID Transfer (No QR Code for Security) */}
           {method === 'upi' && (
             <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#141518] p-3.5">
               <div>
@@ -419,83 +389,86 @@ export function SettleUpModal({
 
               {!hasValidUpi ? (
                 <div className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-[#0A0A0C] px-3 py-2.5 text-[11px] text-zinc-400">
-                  <QrCode className="h-4 w-4 shrink-0 text-zinc-500" />
+                  <Smartphone className="h-4 w-4 shrink-0 text-zinc-500" />
                   <span>
-                    Enter a valid UPI ID (e.g. <code className="text-zinc-200">name@okaxis</code>) to generate a live UPI QR code &amp; payment link.
+                    Enter a valid UPI ID (e.g. <code className="text-zinc-200">name@okaxis</code>). Pay directly by UPI ID inside GPay / PhonePe / Paytm (no QR used for security).
                   </span>
                 </div>
               ) : (
                 <>
-                  {/* Scannable UPI QR Code */}
-                  {qrDataUrl && (
-                    <div className="flex flex-col items-center rounded-xl border border-white/[0.08] bg-[#0A0A0C] p-3">
-                      <img
-                        src={qrDataUrl}
-                        alt={`UPI QR Code for ${formatRupees(settlePaise)}`}
-                        className="h-36 w-36 rounded-lg bg-white p-1.5"
-                      />
-                      <p className="mt-2 font-mono-num text-[10px] text-zinc-400">
-                        Scan with <strong className="text-white">GPay • PhonePe • Paytm</strong> ({formatRupees(settlePaise)})
-                      </p>
-                      {!upiInitiated && (
-                        <button
-                          type="button"
+                  {/* Direct UPI Transfer Card (No QR) */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0A0A0C] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="font-mono-num text-[9.5px] uppercase text-zinc-500">
+                          {youOweFriend ? 'PAY DIRECTLY IN UPI APP TO' : 'SHARE YOUR UPI ID TO RECEIVE'}
+                        </span>
+                        <p className="truncate font-mono-num text-xs font-bold text-white">
+                          {upiId.trim()}
+                        </p>
+                      </div>
+                      <span className="shrink-0 font-mono-num text-xs font-bold text-[#A3E635]">
+                        {formatRupees(settlePaise)}
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={handleCopyUpiId}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#A3E635]/40 bg-[#A3E635]/15 py-2 font-mono-num text-[11px] font-bold text-[#A3E635] hover:bg-[#A3E635]/25"
+                      >
+                        {copiedVpa ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        <span>{copiedVpa ? 'Copied UPI ID' : 'Copy UPI ID'}</span>
+                      </button>
+
+                      {youOweFriend && upiLink && (
+                        <a
+                          href={upiLink}
                           onClick={() => {
                             persistUpi(upiId);
                             setUpiInitiated(true);
                           }}
-                          className="mt-2 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 font-mono-num text-[10px] font-bold text-zinc-200 hover:bg-white/[0.12]"
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] py-2 font-mono-num text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1]"
                         >
-                          I Scanned / Paid QR → Verify Status
-                        </button>
+                          <ExternalLink className="h-3.5 w-3.5" />
+                          <span>Open UPI App</span>
+                        </a>
+                      )}
+
+                      {!youOweFriend && whatsappUrl && (
+                        <a
+                          href={whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={() => {
+                            persistUpi(upiId);
+                            setUpiInitiated(true);
+                          }}
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] py-2 font-mono-num text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1]"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                          <span>WhatsApp UPI ID</span>
+                        </a>
                       )}
                     </div>
-                  )}
 
-                  {/* Deep Link / Share Actions */}
-                  <div className="flex flex-wrap gap-2">
-                    {youOweFriend && (
-                      <a
-                        href={upiLink}
+                    {!upiInitiated && (
+                      <button
+                        type="button"
                         onClick={() => {
                           persistUpi(upiId);
                           setUpiInitiated(true);
                         }}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#A3E635]/40 bg-[#A3E635]/15 py-2 font-mono-num text-[11px] font-bold text-[#A3E635] hover:bg-[#A3E635]/25"
+                        className="mt-2 w-full rounded-lg border border-white/[0.08] bg-white/[0.03] py-1.5 font-mono-num text-[10px] font-semibold text-zinc-300 hover:bg-white/[0.08]"
                       >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                        <span>Open UPI App</span>
-                      </a>
+                        Already Paid via UPI ID → Confirm Status
+                      </button>
                     )}
-
-                    {!youOweFriend && whatsappUrl && (
-                      <a
-                        href={whatsappUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        onClick={() => {
-                          persistUpi(upiId);
-                          setUpiInitiated(true);
-                        }}
-                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#A3E635]/40 bg-[#A3E635]/15 py-2 font-mono-num text-[11px] font-bold text-[#A3E635] hover:bg-[#A3E635]/25"
-                      >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Request via WhatsApp</span>
-                      </a>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={handleCopyUpi}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.05] py-2 font-mono-num text-[11px] font-bold text-zinc-200 hover:bg-white/[0.1]"
-                    >
-                      {copiedLink ? (
-                        <Check className="h-3.5 w-3.5 text-[#A3E635]" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      <span>{copiedLink ? 'Copied UPI Link' : 'Copy UPI Link'}</span>
-                    </button>
                   </div>
 
                   {/* Strict Payment Status Verification Gate */}
@@ -506,24 +479,22 @@ export function SettleUpModal({
                         : 'border-[#EF4444]/30 bg-[#0A0A0C]'
                     }`}
                   >
-                    <div className="flex items-center justify-between">
-                      <span
-                        className={`flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase ${
-                          upiConfirmed ? 'text-[#A3E635]' : 'text-zinc-300'
-                        }`}
-                      >
-                        {upiConfirmed ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-[#A3E635]" />
-                        ) : (
-                          <ShieldCheck className="h-3.5 w-3.5 text-[#EF4444]" />
-                        )}
-                        {upiConfirmed
-                          ? 'PAYMENT CONFIRMED (UPI / QR)'
-                          : upiInitiated
-                            ? 'CONFIRM UPI PAYMENT STATUS'
-                            : 'SETTLEMENT BLOCKED UNTIL PAID'}
-                      </span>
-                    </div>
+                    <span
+                      className={`flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase ${
+                        upiConfirmed ? 'text-[#A3E635]' : 'text-zinc-300'
+                      }`}
+                    >
+                      {upiConfirmed ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-[#A3E635]" />
+                      ) : (
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#EF4444]" />
+                      )}
+                      {upiConfirmed
+                        ? 'PAYMENT CONFIRMED (UPI TRANSFER)'
+                        : upiInitiated
+                          ? 'CONFIRM UPI PAYMENT STATUS'
+                          : 'SETTLEMENT BLOCKED UNTIL PAID'}
+                    </span>
 
                     {upiInitiated ? (
                       <div className="mt-2.5 space-y-2">
@@ -543,15 +514,13 @@ export function SettleUpModal({
                             className="h-4 w-4 accent-[#A3E635]"
                           />
                           <span>
-                            I confirm {formatRupees(settlePaise)} UPI / QR payment succeeded
+                            I confirm {formatRupees(settlePaise)} UPI transfer succeeded
                           </span>
                         </label>
                       </div>
                     ) : (
                       <p className="mt-1.5 font-mono-num text-[10.5px] text-zinc-400">
-                        {youOweFriend
-                          ? 'Tap "Open UPI App" or scan the QR code above and mark "I Scanned / Paid QR" to unlock confirmation.'
-                          : 'Share the QR code / WhatsApp request with your friend, then mark QR paid once you verify receipt.'}
+                        Copy the UPI ID and pay directly inside your payment app (GPay / PhonePe / Paytm), or open your UPI app, then confirm payment succeeded to unlock settlement.
                       </p>
                     )}
                   </div>
