@@ -16,7 +16,7 @@ export function DiagnosticsPanel({
   const { myTrueSpendPaise, overallNetPaise, byFriend } = ledgerSummary;
 
   return (
-    <aside className="hidden lg:flex lg:w-[300px] lg:shrink-0 lg:flex-col lg:gap-3.5">
+    <aside className="hidden lg:sticky lg:top-6 lg:flex lg:h-fit lg:w-64 xl:w-72 lg:shrink-0 lg:flex-col lg:gap-3.5">
       {/* Ambient Net Summary Card (Screenshot 2 inspired) */}
       <div className="ambient-card-neutral relative overflow-hidden rounded-[22px] p-4">
         <div className="flex items-center justify-between">

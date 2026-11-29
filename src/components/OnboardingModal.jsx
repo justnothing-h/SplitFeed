@@ -109,8 +109,12 @@ export function OnboardingModal({
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#0A0A0C] px-4 py-8">
-      <div className="brutal-card w-full max-w-md rounded-2xl p-5">
+    <div
+      className={`flex min-h-[100dvh] items-center justify-center px-3 py-4 sm:px-4 sm:py-8 ${
+        isEditing ? 'bg-black/75 backdrop-blur-sm' : 'bg-[#0A0A0C]'
+      }`}
+    >
+      <div className="brutal-card w-full max-w-md sm:max-w-lg rounded-2xl p-4 sm:p-5">
         <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
             <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">

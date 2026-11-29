@@ -92,7 +92,7 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="animate-sheet-up max-h-[90vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-white/10 bg-[#0F1013] p-4 shadow-2xl sm:rounded-2xl">
+      <div className="safe-bottom animate-sheet-up max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-white/10 bg-[#0F1013] p-4 shadow-2xl sm:rounded-2xl">
         <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
             <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">

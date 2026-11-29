@@ -91,10 +91,10 @@ export function FeedCard({
         className="flex cursor-pointer items-center justify-between gap-3 focus:outline-none"
       >
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[16px] font-bold tracking-tight text-white leading-snug">
+          <h3 className="truncate text-[15px] sm:text-[16px] font-bold tracking-tight text-white leading-snug">
             {expense.title}
           </h3>
-          <p className="mt-0.5 truncate text-[12px] text-zinc-400">
+          <p className="mt-0.5 truncate text-[11.5px] sm:text-[12px] text-zinc-400">
             {expense.paidBy !== 'you' && !isSettlement ? (
               <>
                 Paid by{' '}
@@ -109,7 +109,7 @@ export function FeedCard({
         </div>
 
         <span
-          className={`shrink-0 font-pixel text-[24px] leading-none tracking-tight ${bigFigureColor}`}
+          className={`shrink-0 font-pixel text-[20px] sm:text-[24px] leading-none tracking-tight ${bigFigureColor}`}
         >
           {bigFigureText}
         </span>

@@ -250,7 +250,7 @@ export function ExpenseModal({
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="animate-sheet-up max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-[#232736] bg-[#0E1017] shadow-[0_-4px_30px_rgba(0,0,0,0.6)] sm:rounded-2xl">
+      <div className="safe-bottom animate-sheet-up max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#232736] bg-[#0E1017] shadow-[0_-4px_30px_rgba(0,0,0,0.6)] sm:rounded-2xl">
         {/* Modal Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#232736] bg-[#0E1017]/95 px-4 py-3 backdrop-blur">
           <div>

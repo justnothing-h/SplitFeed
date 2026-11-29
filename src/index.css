@@ -23,7 +23,16 @@
     color: #F5F5F7;
     font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
+    min-height: 100dvh;
   }
+}
+
+.safe-top {
+  padding-top: max(0.75rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
 }
 
 .font-display {

@@ -877,14 +877,137 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0A0A0C] text-[#F5F5F7]">
+    <div className="min-h-[100dvh] bg-[#0A0A0C] text-[#F5F5F7]">
       <NotificationToast toast={toast} onDismiss={() => setToast(null)} />
 
-      <div className="mx-auto flex min-h-screen max-w-5xl justify-center gap-6 px-0 sm:px-4 sm:py-4">
-        {/* Main Mobile-First Frame */}
-        <div className="relative flex min-h-screen w-full max-w-md flex-col border-x border-white/[0.06] bg-[#0A0A0C] sm:min-h-[calc(100vh-2rem)] sm:rounded-[26px] sm:border">
-          {/* Minimal Header matching Screenshot 1 */}
-          <header className="sticky top-0 z-20 flex items-center justify-between bg-[#0A0A0C]/95 px-4 py-3 backdrop-blur-md sm:rounded-t-[26px]">
+      <div className="mx-auto flex min-h-[100dvh] max-w-6xl justify-center gap-5 px-0 sm:px-4 sm:py-4 lg:gap-6 lg:px-6 lg:py-6">
+        {/* Desktop Left Navigation Rail (lg+) */}
+        <aside className="hidden lg:flex lg:w-56 xl:w-60 lg:shrink-0 lg:flex-col lg:justify-between lg:sticky lg:top-6 lg:h-[calc(100dvh-3rem)]">
+          <div className="space-y-5">
+            <div className="flex items-center justify-between px-2">
+              <h1 className="font-display text-[24px] font-bold tracking-tight leading-none">
+                <span className="border-b-2 border-[#EF4444] pb-[1px] text-[#EF4444]">Split</span>
+                <span className="border-b-2 border-white pb-[1px] text-white">Feed</span>
+              </h1>
+              {isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={() => setDataMode((prev) => (prev === 'cloud' ? 'local' : 'cloud'))}
+                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  title={isCloudActive ? 'Cloud mode (tap for Local)' : 'Local mode (tap for Cloud)'}
+                >
+                  {isCloudActive ? (
+                    realtimeConnected ? (
+                      <Radio className="h-4 w-4 text-[#A3E635]" />
+                    ) : (
+                      <Cloud className="h-4 w-4 text-zinc-300" />
+                    )
+                  ) : (
+                    <HardDrive className="h-4 w-4 text-zinc-400" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <nav className="space-y-1.5" aria-label="Desktop Navigation">
+              <button
+                type="button"
+                onClick={() => setActiveTab('feed')}
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === 'feed'
+                    ? 'bg-[#18191D] text-white'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                <Home className="h-4 w-4" />
+                <span>Feed</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setActiveTab('friends')}
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === 'friends'
+                    ? 'bg-[#18191D] text-white'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                <Users className="h-4 w-4" />
+                <span>Friends</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setNotifModalOpen(true)}
+                className="flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-white"
+              >
+                <span className="flex items-center gap-3">
+                  <Bell className="h-4 w-4" />
+                  <span>Alerts</span>
+                </span>
+                {unreadCount > 0 && (
+                  <span className="rounded-full bg-[#EF4444] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </button>
+            </nav>
+
+            <button
+              type="button"
+              onClick={() => openNewExpense(null)}
+              className="brutal-btn flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3 text-sm font-bold text-[#0A0A0C] transition-opacity hover:opacity-90"
+            >
+              <Plus className="h-4 w-4" strokeWidth={2.5} />
+              <span>Log Expense</span>
+            </button>
+          </div>
+
+          {/* Desktop Profile Card Footer */}
+          <div className="ambient-card-neutral flex items-center justify-between gap-2 rounded-2xl p-3">
+            <button
+              type="button"
+              onClick={() => setEditProfileOpen(true)}
+              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              title="Edit Profile"
+            >
+              <FunkyLogo
+                avatarId={user.avatarId}
+                avatarUrl={user.avatarUrl}
+                accentColor={user.accentColor}
+                size={34}
+              />
+              <div className="min-w-0">
+                <p className="truncate text-xs font-semibold text-white">{user.name}</p>
+                <p className="truncate font-mono-num text-[10px] text-zinc-400">{user.handle}</p>
+              </div>
+            </button>
+            {isCloudActive ? (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleResetDemo}
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                title="Reset Demo"
+              >
+                <RotateCcw className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </aside>
+
+        {/* Main Adaptive Shell (Phone -> Tablet -> Desktop Center Feed) */}
+        <div className="relative flex min-h-[100dvh] w-full flex-1 flex-col bg-[#0A0A0C] sm:max-w-xl md:max-w-2xl sm:min-h-[calc(100dvh-2rem)] sm:rounded-[26px] sm:border sm:border-white/[0.06] lg:min-h-[calc(100dvh-3rem)]">
+          {/* Mobile & Tablet Header (hidden on lg+ desktop where sidebar takes over) */}
+          <header className="safe-top sticky top-0 z-20 flex items-center justify-between bg-[#0A0A0C]/95 px-4 pb-3 backdrop-blur-md sm:rounded-t-[26px] lg:hidden">
             <div className="flex w-16 items-center">
               {isSupabaseConfigured && (
                 <button
@@ -907,8 +1030,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Centered Brand Mark matching Screenshot 1 ("Expense" red/white split + underline) */}
-            <h1 className="font-display text-[22px] font-bold tracking-tight leading-none">
+            <h1 className="font-display text-[21px] sm:text-[22px] font-bold tracking-tight leading-none">
               <span className="border-b-2 border-[#EF4444] pb-[1px] text-[#EF4444]">Split</span>
               <span className="border-b-2 border-white pb-[1px] text-white">Feed</span>
             </h1>
@@ -985,45 +1107,45 @@ export default function App() {
           />
 
           {/* Main Scrollable Content */}
-          <main className="flex-1 pb-24">
+          <main className="flex-1 pb-24 lg:pb-6">
             {activeTab === 'feed' ? (
               <>
-                {/* Minimal Ambient Bento Strip (Screenshot 2 inspired) */}
+                {/* Minimal Ambient Bento Strip */}
                 <section
                   aria-label="Balances"
-                  className="grid grid-cols-3 gap-2 px-3 pt-3"
+                  className="grid grid-cols-3 gap-2 px-3 pt-3 sm:gap-3 sm:px-4"
                 >
-                  <div className="ambient-card-neutral rounded-2xl p-2.5">
+                  <div className="ambient-card-neutral min-w-0 rounded-2xl p-2.5 sm:p-3.5">
                     <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
                       SPEND
                     </span>
-                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-white">
+                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-white sm:text-[15px]">
                       {formatRupees(ledgerSummary.myTrueSpendPaise)}
                     </p>
                   </div>
 
-                  <div className="ambient-card-lime rounded-2xl p-2.5">
+                  <div className="ambient-card-lime min-w-0 rounded-2xl p-2.5 sm:p-3.5">
                     <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
                       RECEIVE
                     </span>
-                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-[#A3E635]">
+                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-[#A3E635] sm:text-[15px]">
                       +{formatRupees(ledgerSummary.totalToReceivePaise)}
                     </p>
                   </div>
 
-                  <div className="ambient-card-red rounded-2xl p-2.5">
+                  <div className="ambient-card-red min-w-0 rounded-2xl p-2.5 sm:p-3.5">
                     <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
                       PAY
                     </span>
-                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-[#EF4444]">
+                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-[#EF4444] sm:text-[15px]">
                       -{formatRupees(ledgerSummary.totalToPayPaise)}
                     </p>
                   </div>
                 </section>
 
-                {/* Minimal Filter Pills & Search */}
-                <section className="flex items-center gap-2 px-3 pt-2.5">
-                  <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+                {/* Responsive Filter Pills + Search (stacks cleanly on narrow phones, single row on sm+) */}
+                <section className="flex flex-col gap-2 px-3 pt-2.5 sm:flex-row sm:items-center sm:px-4">
+                  <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
                     {[
                       { id: 'ALL', label: 'All' },
                       { id: 'SOLO', label: 'Solo' },
@@ -1036,7 +1158,7 @@ export default function App() {
                           key={pill.id}
                           type="button"
                           onClick={() => setFilterType(pill.id)}
-                          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
                             active
                               ? 'bg-white text-[#0A0A0C]'
                               : 'bg-white/[0.04] text-zinc-400 hover:text-white'
@@ -1049,29 +1171,29 @@ export default function App() {
                   </div>
 
                   <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      placeholder="Search"
-                      className="w-full rounded-full border border-white/[0.06] bg-[#141518] py-1 pl-7 pr-6 text-[11px] text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                      placeholder="Search..."
+                      className="w-full rounded-full border border-white/[0.06] bg-[#141518] py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
                     />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => setSearchQuery('')}
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
                         aria-label="Clear search"
                       >
-                        <X className="h-3 w-3" />
+                        <X className="h-3.5 w-3.5" />
                       </button>
                     )}
                   </div>
                 </section>
 
                 {/* Date-Wise Feed */}
-                <section aria-label="Expense Feed" className="mt-3 space-y-4 px-3">
+                <section aria-label="Expense Feed" className="mt-3 space-y-4 px-3 sm:px-4">
                   {groupedFeed.length === 0 ? (
                     <div className="brutal-card rounded-2xl p-8 text-center">
                       <p className="font-pixel text-xs text-zinc-400">EMPTY</p>
@@ -1079,7 +1201,7 @@ export default function App() {
                   ) : (
                     groupedFeed.map((group) => (
                       <div key={group.date} className="space-y-2">
-                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1 backdrop-blur">
+                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1 backdrop-blur lg:top-0">
                           <span className="font-pixel text-[13px] text-zinc-200">
                             {formatDateShort(group.date)}
                           </span>
@@ -1107,8 +1229,8 @@ export default function App() {
                 </section>
               </>
             ) : (
-              /* Friends Directory Tab */
-              <section className="space-y-2 p-3">
+              /* Friends Directory Tab — 1-col on mobile, 2-col grid on tablet+ */
+              <section className="space-y-3 p-3 sm:p-4">
                 <div className="flex items-center justify-between px-1">
                   <h2 className="font-pixel text-xs text-zinc-300">
                     Friends ({friends.length})
@@ -1136,66 +1258,68 @@ export default function App() {
                     No friends yet.
                   </div>
                 ) : (
-                  friends.map((friend) => {
-                    const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
-                    return (
-                      <button
-                        key={friend.id}
-                        type="button"
-                        onClick={() => setDrawerFriendId(friend.id)}
-                        className="brutal-card brutal-card-hover flex w-full items-center justify-between rounded-2xl p-3 text-left"
-                      >
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`rounded-full p-[2px] ${
-                              s.netPaise > 0
-                                ? 'border-2 border-[#A3E635]/80'
-                                : s.netPaise < 0
-                                  ? 'border-2 border-[#EF4444]/85'
-                                  : 'border border-dashed border-zinc-700'
-                            }`}
-                          >
-                            <FunkyLogo
-                              avatarId={friend.avatarId}
-                              avatarUrl={friend.avatarUrl}
-                              accentColor="#E4E4E7"
-                              size={38}
-                            />
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    {friends.map((friend) => {
+                      const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
+                      return (
+                        <button
+                          key={friend.id}
+                          type="button"
+                          onClick={() => setDrawerFriendId(friend.id)}
+                          className="brutal-card brutal-card-hover flex w-full items-center justify-between rounded-2xl p-3 text-left"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div
+                              className={`shrink-0 rounded-full p-[2px] ${
+                                s.netPaise > 0
+                                  ? 'border-2 border-[#A3E635]/80'
+                                  : s.netPaise < 0
+                                    ? 'border-2 border-[#EF4444]/85'
+                                    : 'border border-dashed border-zinc-700'
+                              }`}
+                            >
+                              <FunkyLogo
+                                avatarId={friend.avatarId}
+                                avatarUrl={friend.avatarUrl}
+                                accentColor="#E4E4E7"
+                                size={38}
+                              />
+                            </div>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-white">{friend.name}</p>
+                              <p className="truncate font-mono-num text-[10px] text-zinc-500">
+                                {friend.handle}
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-sm font-semibold text-white">{friend.name}</p>
-                            <p className="font-mono-num text-[10px] text-zinc-500">
-                              {friend.handle}
-                            </p>
-                          </div>
-                        </div>
 
-                        <div className="flex items-center gap-2">
-                          <span
-                            className={`font-mono-num text-xs font-semibold ${
-                              s.netPaise > 0
-                                ? 'text-[#A3E635]'
-                                : s.netPaise < 0
-                                  ? 'text-[#EF4444]'
-                                  : 'text-zinc-500'
-                            }`}
-                          >
-                            {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
-                          </span>
-                          <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
-                        </div>
-                      </button>
-                    );
-                  })
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span
+                              className={`font-mono-num text-xs font-semibold ${
+                                s.netPaise > 0
+                                  ? 'text-[#A3E635]'
+                                  : s.netPaise < 0
+                                    ? 'text-[#EF4444]'
+                                    : 'text-zinc-500'
+                              }`}
+                            >
+                              {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
+                            </span>
+                            <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
               </section>
             )}
           </main>
 
-          {/* Minimal Monochrome Bottom Navigation matching Screenshot 1 */}
+          {/* Bottom Docked Navigation (Phones & Tablets < lg; hidden on Desktop) */}
           <nav
             aria-label="Primary Navigation"
-            className="fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-6 py-2.5 backdrop-blur-md sm:sticky sm:left-auto sm:translate-x-0 sm:rounded-b-[26px]"
+            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-6 pt-2.5 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
           >
             <button
               type="button"

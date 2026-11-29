@@ -32,7 +32,7 @@ export function FriendDrawer({
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="animate-sheet-up flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-t-2xl border border-[#232736] bg-[#0B0C12] shadow-2xl sm:rounded-2xl">
+      <div className="safe-bottom animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-[#232736] bg-[#0B0C12] shadow-2xl sm:rounded-2xl">
         {/* Drawer Header */}
         <div className="flex items-center justify-between border-b border-[#232736] bg-[#12141D] px-4 py-3.5">
           <div className="flex items-center gap-3">
