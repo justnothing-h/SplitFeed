@@ -307,13 +307,13 @@ export function evaluateSettlementGate({
     if (!isValidUpiId(upiId)) {
       return {
         allowed: false,
-        reason: 'Valid UPI ID & QR code required before settling via UPI.',
+        reason: 'Valid UPI ID required before settling via UPI transfer.',
       };
     }
     if (!upiConfirmed) {
       return {
         allowed: false,
-        reason: 'One-tap settlement is blocked until UPI / QR payment status is confirmed successful.',
+        reason: 'One-tap settlement is blocked until UPI transfer status is confirmed successful.',
       };
     }
     return { allowed: true, reason: '' };
