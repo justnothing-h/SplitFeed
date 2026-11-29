@@ -42,6 +42,8 @@ import {
   addCloudFriend,
   saveCloudExpense,
   deleteCloudExpense,
+  saveCloudMyUpiId,
+  saveCloudFriendUpiId,
   isSchemaMissingError,
 } from './lib/cloudAdapter.js';
 import {
@@ -436,6 +438,7 @@ export default function App() {
         avatarId: cloudProfile.avatar_id || 'prism',
         avatarUrl: cloudProfile.avatar_url || googleAvatarUrl || null,
         accentColor: cloudProfile.accent_color || '#CCFF00',
+        upiId: cloudProfile.upi_id || '',
       };
     }
     return localUser;
@@ -670,6 +673,49 @@ export default function App() {
     if (netPaise === 0) return;
     setDrawerFriendId(null);
     setSettleTarget({ friend, netPaise });
+  };
+
+  const handleQuickSettle = async (friend, netPaise) => {
+    if (!friend || netPaise === 0) return;
+    setDrawerFriendId(null);
+    await handleConfirmSettle({
+      friend,
+      netPaise,
+      settlePaise: Math.abs(netPaise),
+      method: 'cash',
+    });
+  };
+
+  const handleSaveUpi = async ({ friendId, upiId, isOwnUpi }) => {
+    const clean = (upiId || '').trim();
+    if (!clean) return;
+    if (isOwnUpi) {
+      if (isCloudActive && session?.user?.id) {
+        setCloudProfile((prev) => (prev ? { ...prev, upi_id: clean } : prev));
+        try {
+          await saveCloudMyUpiId(session.user.id, clean);
+        } catch {
+          // LocalStorage fallback already saved inside SettleUpModal
+        }
+      } else {
+        setLocalUser((prev) => ({ ...prev, upiId: clean }));
+      }
+    } else if (friendId) {
+      if (isCloudActive) {
+        setCloudFriends((prev) =>
+          prev.map((f) => (f.id === friendId ? { ...f, upiId: clean } : f))
+        );
+        try {
+          await saveCloudFriendUpiId(friendId, clean);
+        } catch {
+          // Ignore transient failure
+        }
+      } else {
+        setLocalFriends((prev) =>
+          prev.map((f) => (f.id === friendId ? { ...f, upiId: clean } : f))
+        );
+      }
+    }
   };
 
   const handleConfirmSettle = async ({ friend, netPaise, settlePaise, method }) => {
@@ -1508,6 +1554,7 @@ export default function App() {
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
+        onQuickSettle={handleQuickSettle}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
           openNewExpense(fid);
@@ -1538,6 +1585,7 @@ export default function App() {
                 ? cloudProfile?.phone || session?.user?.phone || ''
                 : ''
             }
+            initialUpiId={user.upiId || ''}
             initialName={user.name}
             initialHandle={user.handle}
             initialAvatarId={user.avatarId}
@@ -1555,6 +1603,7 @@ export default function App() {
                   ...prev,
                   name: fields.displayName,
                   handle: fields.handle,
+                  upiId: fields.upiId || '',
                   avatarId: fields.avatarId,
                   avatarUrl: fields.avatarUrl || null,
                   accentColor: fields.accentColor,
@@ -1581,9 +1630,11 @@ export default function App() {
       <SettleUpModal
         isOpen={Boolean(settleTarget)}
         friend={settleTarget?.friend || null}
+        user={user}
         netPaise={settleTarget?.netPaise || 0}
         onClose={() => setSettleTarget(null)}
         onConfirmSettle={handleConfirmSettle}
+        onSaveUpi={handleSaveUpi}
       />
 
       <SqlSetupModal

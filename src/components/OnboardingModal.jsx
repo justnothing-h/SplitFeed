@@ -15,6 +15,7 @@ export function OnboardingModal({
   userId = null,
   initialEmail = '',
   initialPhone = '',
+  initialUpiId = '',
   initialName = '',
   initialHandle = '',
   initialAvatarId = 'prism',
@@ -33,6 +34,7 @@ export function OnboardingModal({
       (initialName ? `@${initialName.toLowerCase().replace(/[^a-z0-9]/g, '')}` : '')
   );
   const [phone, setPhone] = useState(initialPhone || '');
+  const [upiId, setUpiId] = useState(initialUpiId || '');
   const [avatarId, setAvatarId] = useState(initialAvatarId || 'prism');
   const [avatarUrl, setAvatarUrl] = useState(initialAvatarUrl || googleAvatarUrl || null);
   const [accentColor, setAccentColor] = useState(initialAccentColor || '#CCFF00');
@@ -97,6 +99,7 @@ export function OnboardingModal({
         displayName: displayName.trim(),
         handle: normalizedHandle,
         phone: phone.trim() || null,
+        upiId: upiId.trim() || null,
         email: initialEmail || null,
         avatarId,
         avatarUrl,
@@ -263,6 +266,19 @@ export function OnboardingModal({
               />
             </div>
           )}
+
+          <div>
+            <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
+              YOUR UPI ID (OPTIONAL • FOR 1-TAP RECEIVE LINKS & QR)
+            </label>
+            <input
+              type="text"
+              placeholder="name@okaxis / 9811042108@ybl"
+              value={upiId}
+              onChange={(e) => setUpiId(e.target.value)}
+              className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+            />
+          </div>
 
           <div>
             <label className="mb-1.5 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">

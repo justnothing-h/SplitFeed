@@ -224,18 +224,34 @@ export function generateLedgerJSON(friends, expenses, ledgerSummary) {
   );
 }
 
+const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/;
+
 /**
- * Build a standard Indian UPI payment deep link (`upi://pay?...`).
+ * Validate standard Indian UPI VPA format (e.g. name@okaxis, 9811042108@ybl).
+ */
+export function isValidUpiId(upiId) {
+  return UPI_VPA_REGEX.test(String(upiId || '').trim());
+}
+
+/**
+ * Build a strict NPCI-compliant Indian UPI payment deep link (`upi://pay?...`).
+ * Returns empty string if the VPA is missing/invalid or amountPaise <= 0.
+ * Uses RFC-3986 `%20` encoding (not `+`) so GPay / PhonePe / Paytm parse it cleanly.
  */
 export function buildUpiDeepLink({ upiId, payeeName, amountPaise, note }) {
-  const cleanVpa = (upiId || '').trim();
-  const amountRupees = (Math.max(0, Math.round(amountPaise)) / 100).toFixed(2);
-  const params = new URLSearchParams({
-    pa: cleanVpa,
-    pn: (payeeName || 'SplitFeed Friend').trim(),
-    am: amountRupees,
-    cu: 'INR',
-    tn: (note || 'SplitFeed Settlement').trim(),
-  });
-  return `upi://pay?${params.toString()}`;
+  const cleanVpa = String(upiId || '').trim();
+  const safeAmount = Math.max(0, Math.round(amountPaise || 0));
+  if (!isValidUpiId(cleanVpa) || safeAmount <= 0) return '';
+
+  const amountRupees = (safeAmount / 100).toFixed(2);
+  const cleanName = String(payeeName || 'SplitFeed Friend').trim().slice(0, 48);
+  const cleanNote = String(note || 'SplitFeed Settlement').trim().slice(0, 64);
+
+  return [
+    `pa=${encodeURIComponent(cleanVpa)}`,
+    `pn=${encodeURIComponent(cleanName)}`,
+    `am=${amountRupees}`,
+    `cu=INR`,
+    `tn=${encodeURIComponent(cleanNote)}`,
+  ].join('&').replace(/^/, 'upi://pay?');
 }

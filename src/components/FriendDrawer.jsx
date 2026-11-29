@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus } from 'lucide-react';
+import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus, QrCode } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
@@ -18,6 +18,7 @@ export function FriendDrawer({
   friendsMap,
   onClose,
   onSettleUp,
+  onQuickSettle,
   onLogWithFriend,
   onEditExpense,
   onDeleteExpense,
@@ -136,25 +137,38 @@ export function FriendDrawer({
             </p>
           )}
 
-          {/* Action Row: 1-Tap Settle Up + Split New Bill */}
-          <div className="mt-3 flex gap-2">
+          {/* Action Row: Instant 1-Tap Settle + UPI/Partial Modal + Split New Bill */}
+          <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               disabled={net === 0}
-              onClick={() => onSettleUp(friend, net)}
-              className={`brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border py-2.5 font-mono-num text-xs font-bold uppercase transition-all ${
+              onClick={() =>
+                onQuickSettle ? onQuickSettle(friend, net) : onSettleUp(friend, net)
+              }
+              className={`brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 font-mono-num text-xs font-bold uppercase transition-all ${
                 net !== 0
-                  ? 'border-[#00F0FF] bg-[#00F0FF] text-[#090A0F] shadow-[2px_2px_0px_#232736]'
+                  ? 'border-white bg-white text-[#0A0A0C] hover:opacity-90'
                   : 'cursor-not-allowed border-[#232736] bg-[#171A24] text-slate-500'
               }`}
             >
               <Handshake className="h-4 w-4" />
               {net > 0
-                ? `Settle Up (+${formatRupees(net)})`
+                ? `1-Tap Settle (+${formatRupees(net)})`
                 : net < 0
-                  ? `Settle Up (-${formatRupees(Math.abs(net))})`
+                  ? `1-Tap Settle (-${formatRupees(Math.abs(net))})`
                   : 'All Settled (₹0)'}
             </button>
+
+            {net !== 0 && (
+              <button
+                type="button"
+                onClick={() => onSettleUp(friend, net)}
+                className="brutal-btn inline-flex items-center gap-1.5 rounded-xl border border-[#A3E635]/40 bg-[#A3E635]/10 px-3 py-2.5 font-mono-num text-xs font-bold text-[#A3E635] hover:bg-[#A3E635]/20"
+              >
+                <QrCode className="h-3.5 w-3.5" />
+                <span>UPI / Partial</span>
+              </button>
+            )}
 
             <button
               type="button"

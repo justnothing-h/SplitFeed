@@ -4,6 +4,7 @@ import {
   computeFriendLeaderboard,
   generateLedgerCSV,
   buildUpiDeepLink,
+  isValidUpiId,
   getAvailableMonths,
 } from './analytics.js';
 
@@ -103,13 +104,21 @@ describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
 
     const upi = buildUpiDeepLink({
       upiId: 'amit@okaxis',
-      payeeName: 'Amit',
+      payeeName: 'Amit Kumar',
       amountPaise: 3050,
       note: 'Chai settle',
     });
     expect(upi).toContain('upi://pay?');
     expect(upi).toContain('pa=amit%40okaxis');
+    expect(upi).toContain('pn=Amit%20Kumar');
+    expect(upi).toContain('tn=Chai%20settle');
     expect(upi).toContain('am=30.50');
     expect(upi).toContain('cu=INR');
+
+    expect(isValidUpiId('amit@okaxis')).toBe(true);
+    expect(isValidUpiId('invalid-vpa')).toBe(false);
+    expect(
+      buildUpiDeepLink({ upiId: '', payeeName: 'Amit', amountPaise: 1000 })
+    ).toBe('');
   });
 });
