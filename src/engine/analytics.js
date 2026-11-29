@@ -1,0 +1,241 @@
+import {
+  analyzeExpenseForYou,
+  computeLedgerSummary,
+  formatRupees,
+} from './ledger.js';
+import { CATEGORIES } from '../data/demoData.js';
+
+/**
+ * Extract sorted descending YYYY-MM month keys present in expenses.
+ */
+export function getAvailableMonths(expenses) {
+  const set = new Set();
+  for (const exp of expenses) {
+    if (exp.date && exp.date.length >= 7) {
+      set.add(exp.date.slice(0, 7));
+    }
+  }
+  return [...set].sort((a, b) => b.localeCompare(a));
+}
+
+/**
+ * Format YYYY-MM into "Nov 2026"
+ */
+export function formatMonthLabel(monthKey) {
+  if (!monthKey || monthKey === 'ALL') return 'All Time';
+  const [y, m] = monthKey.split('-').map(Number);
+  const months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+  if (!y || !m || m < 1 || m > 12) return monthKey;
+  return `${months[m - 1]} ${y}`;
+}
+
+/**
+ * Compute Monthly Category Breakdown using strictly YOUR PERSONAL SHARE
+ * (paying for friends never distorts your personal budget, and settlements are excluded).
+ */
+export function computeMonthlyCategoryBreakdown(expenses, monthKey = 'ALL') {
+  const totalsByCategory = new Map();
+  const countsByCategory = new Map();
+  let totalPersonalSpendPaise = 0;
+
+  for (const exp of expenses) {
+    if (exp.type === 'settlement') continue;
+    if (monthKey !== 'ALL' && (!exp.date || !exp.date.startsWith(monthKey))) {
+      continue;
+    }
+
+    const { yourSharePaise } = analyzeExpenseForYou(exp);
+    if (yourSharePaise <= 0) continue;
+
+    const catId = exp.category || 'FOOD';
+    totalPersonalSpendPaise += yourSharePaise;
+    totalsByCategory.set(catId, (totalsByCategory.get(catId) || 0) + yourSharePaise);
+    countsByCategory.set(catId, (countsByCategory.get(catId) || 0) + 1);
+  }
+
+  const rows = [];
+  for (const [categoryId, paise] of totalsByCategory.entries()) {
+    const meta = CATEGORIES.find((c) => c.id === categoryId) || {
+      id: categoryId,
+      label: categoryId,
+      emoji: '•',
+      color: '#E4E4E7',
+    };
+    const percentage =
+      totalPersonalSpendPaise > 0
+        ? Math.round((paise / totalPersonalSpendPaise) * 1000) / 10
+        : 0;
+    rows.push({
+      categoryId,
+      label: meta.label,
+      emoji: meta.emoji,
+      color: meta.color,
+      paise,
+      count: countsByCategory.get(categoryId) || 0,
+      percentage,
+    });
+  }
+
+  rows.sort((a, b) => b.paise - a.paise);
+
+  return {
+    monthKey,
+    totalPersonalSpendPaise,
+    categories: rows,
+  };
+}
+
+/**
+ * Compute Friend Lending / Borrowing Leaderboard using bilateral net standings.
+ */
+export function computeFriendLeaderboard(friends, expenses) {
+  const summary = computeLedgerSummary(friends, expenses);
+  const rows = friends.map((friend) => {
+    const stats = summary.byFriend[friend.id] || {
+      grossReceivablePaise: 0,
+      grossPayablePaise: 0,
+      netPaise: 0,
+      sharedExpenseCount: 0,
+    };
+    return {
+      friend,
+      ...stats,
+    };
+  });
+
+  const owedToYou = rows
+    .filter((r) => r.netPaise > 0)
+    .sort((a, b) => b.netPaise - a.netPaise);
+
+  const youOwe = rows
+    .filter((r) => r.netPaise < 0)
+    .sort((a, b) => a.netPaise - b.netPaise); // most negative first
+
+  const settled = rows.filter((r) => r.netPaise === 0);
+
+  return {
+    owedToYou,
+    youOwe,
+    settled,
+    summary,
+  };
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+/**
+ * Generate RFC-4180 CSV ledger export with exact integer-paise derived rupee figures.
+ */
+export function generateLedgerCSV(expenses, friendsMap) {
+  const headers = [
+    'Date',
+    'Time',
+    'Title',
+    'Category',
+    'Type',
+    'Paid By',
+    'Total Bill',
+    'Your Share',
+    'Net Impact',
+    'Split Breakdown',
+    'Audit Trail',
+  ];
+
+  const sorted = [...expenses].sort((a, b) => {
+    if (b.date !== a.date) return b.date.localeCompare(a.date);
+    return (b.createdAt || 0) - (a.createdAt || 0);
+  });
+
+  const lines = [headers.map(escapeCsvCell).join(',')];
+
+  for (const exp of sorted) {
+    const analysis = analyzeExpenseForYou(exp);
+    const payerName =
+      exp.paidBy === 'you' ? 'You' : friendsMap[exp.paidBy]?.name || 'Friend';
+
+    const splitBreakdown =
+      exp.type === 'settlement'
+        ? `${payerName} -> ${
+            exp.recipientId === 'you'
+              ? 'You'
+              : friendsMap[exp.recipientId]?.name || 'Friend'
+          }: ${formatRupees(exp.totalPaise)}`
+        : (exp.splits || [])
+            .map((s) => {
+              const name =
+                s.memberId === 'you' ? 'You' : friendsMap[s.memberId]?.name || 'Friend';
+              return `${name}: ${formatRupees(s.amountPaise)}`;
+            })
+            .join(' | ');
+
+    const auditTrail = (exp.auditLogs || [])
+      .map((a) => a.summaryText)
+      .join(' ; ');
+
+    const row = [
+      exp.date,
+      exp.time || '',
+      exp.title,
+      exp.category,
+      exp.type,
+      payerName,
+      formatRupees(exp.totalPaise),
+      formatRupees(analysis.yourSharePaise),
+      formatRupees(analysis.netImpactPaise, { signed: analysis.netImpactPaise !== 0 }),
+      splitBreakdown,
+      auditTrail,
+    ];
+
+    lines.push(row.map(escapeCsvCell).join(','));
+  }
+
+  return lines.join('\r\n');
+}
+
+/**
+ * Generate structured JSON ledger backup.
+ */
+export function generateLedgerJSON(friends, expenses, ledgerSummary) {
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      currency: 'INR',
+      unit: 'paise (1 INR = 100 paise)',
+      summary: {
+        myTrueSpendPaise: ledgerSummary.myTrueSpendPaise,
+        totalToReceivePaise: ledgerSummary.totalToReceivePaise,
+        totalToPayPaise: ledgerSummary.totalToPayPaise,
+        overallNetPaise: ledgerSummary.overallNetPaise,
+      },
+      friends,
+      expenses,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Build a standard Indian UPI payment deep link (`upi://pay?...`).
+ */
+export function buildUpiDeepLink({ upiId, payeeName, amountPaise, note }) {
+  const cleanVpa = (upiId || '').trim();
+  const amountRupees = (Math.max(0, Math.round(amountPaise)) / 100).toFixed(2);
+  const params = new URLSearchParams({
+    pa: cleanVpa,
+    pn: (payeeName || 'SplitFeed Friend').trim(),
+    am: amountRupees,
+    cu: 'INR',
+    tn: (note || 'SplitFeed Settlement').trim(),
+  });
+  return `upi://pay?${params.toString()}`;
+}

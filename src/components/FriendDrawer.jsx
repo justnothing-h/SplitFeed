@@ -150,9 +150,9 @@ export function FriendDrawer({
             >
               <Handshake className="h-4 w-4" />
               {net > 0
-                ? `1-Tap Settle (+${formatRupees(net)})`
+                ? `Settle Up (+${formatRupees(net)})`
                 : net < 0
-                  ? `1-Tap Settle (-${formatRupees(Math.abs(net))})`
+                  ? `Settle Up (-${formatRupees(Math.abs(net))})`
                   : 'All Settled (₹0)'}
             </button>
 

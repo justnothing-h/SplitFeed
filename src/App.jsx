@@ -12,6 +12,8 @@ import {
   HardDrive,
   Bell,
   Radio,
+  BarChart3,
+  Download,
 } from 'lucide-react';
 import {
   INITIAL_USER,
@@ -60,6 +62,8 @@ import { FunkyLogo } from './components/FunkyLogo.jsx';
 import { AuthScreen } from './components/AuthScreen.jsx';
 import { OnboardingModal } from './components/OnboardingModal.jsx';
 import { SqlSetupModal } from './components/SqlSetupModal.jsx';
+import { InsightsView } from './components/InsightsView.jsx';
+import { SettleUpModal } from './components/SettleUpModal.jsx';
 
 const STORAGE_KEYS = {
   USER: 'splitfeed_phase1_user_v1',
@@ -159,6 +163,15 @@ export default function App() {
   const [defaultModalFriendId, setDefaultModalFriendId] = useState(null);
   const [addFriendOpen, setAddFriendOpen] = useState(false);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
+  const [settleTarget, setSettleTarget] = useState(null);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState(null);
+  const [pendingQuickAdd, setPendingQuickAdd] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('action') === 'add';
+    } catch {
+      return false;
+    }
+  });
   const [toast, setToast] = useState(null);
 
   const pulseTimersRef = useRef([]);
@@ -188,6 +201,39 @@ export default function App() {
       pulseTimersRef.current.forEach((t) => clearTimeout(t));
     };
   }, []);
+
+  // Phase 4: PWA Install Prompt & Home Screen ?action=add Quick-Add Shortcut
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setDeferredInstallPrompt(e);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
+  const isMainShellReady = !(
+    dataMode === 'cloud' &&
+    isSupabaseConfigured &&
+    (authLoading ||
+      !session ||
+      (!sqlSetupOpen && !cloudSyncing && (!cloudProfile || !cloudProfile.onboarded)))
+  );
+
+  useEffect(() => {
+    if (!pendingQuickAdd || !isMainShellReady) return;
+    setPendingQuickAdd(false);
+    setEditingExpense(null);
+    setDefaultModalFriendId(null);
+    setExpenseModalOpen(true);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('action');
+      window.history.replaceState({}, document.title, url.pathname + url.search);
+    } catch {
+      // Ignore
+    }
+  }, [pendingQuickAdd, isMainShellReady]);
 
   useEffect(() => {
     try {
@@ -620,19 +666,29 @@ export default function App() {
     }
   };
 
-  const handleSettleUp = async (friend, netPaise) => {
+  const handleSettleUp = (friend, netPaise) => {
     if (netPaise === 0) return;
+    setDrawerFriendId(null);
+    setSettleTarget({ friend, netPaise });
+  };
+
+  const handleConfirmSettle = async ({ friend, netPaise, settlePaise, method }) => {
+    if (!friend || settlePaise <= 0) return;
     const now = new Date();
     const formattedTime = now.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
     });
-    const absAmount = Math.abs(netPaise);
+    const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
+    const isFull = settlePaise >= Math.abs(netPaise);
 
     const settlement = {
       id: `settle-${Date.now()}`,
-      title: netPaise > 0 ? `${friend.name} Settled Up` : `Paid ${friend.name} Settlement`,
+      title:
+        netPaise > 0
+          ? `${friend.name} Settled (${methodLabel})`
+          : `Paid ${friend.name} (${methodLabel})`,
       category: 'SETTLED',
       type: 'settlement',
       date: getLocalTodayISO(),
@@ -640,7 +696,7 @@ export default function App() {
       createdAt: Date.now(),
       paidBy: netPaise > 0 ? friend.id : 'you',
       recipientId: netPaise > 0 ? 'you' : friend.id,
-      totalPaise: absAmount,
+      totalPaise: settlePaise,
       splitMode: 'exact',
       splits: [],
       auditLogs: [
@@ -648,8 +704,8 @@ export default function App() {
           id: `aud-${Date.now()}`,
           action: 'settled',
           actorName: user.name,
-          summaryText: `Settled by ${user.name} (${formatRupees(absAmount)}) at ${formattedTime}`,
-          newTotalPaise: absAmount,
+          summaryText: `Settled via ${methodLabel} by ${user.name} (${formatRupees(settlePaise)}) at ${formattedTime}`,
+          newTotalPaise: settlePaise,
           createdAt: Date.now(),
         },
       ],
@@ -679,8 +735,8 @@ export default function App() {
           expenseId: settlement.id,
           action: 'settled',
           title: '🤝 Settlement Recorded',
-          message: `1-Tap Settlement of ${formatRupees(absAmount)} with ${friend.name}.`,
-          amountPaise: absAmount,
+          message: `${methodLabel} settlement of ${formatRupees(settlePaise)} with ${friend.name}.`,
+          amountPaise: settlePaise,
           isRead: false,
           createdAt: Date.now(),
         },
@@ -689,10 +745,23 @@ export default function App() {
       triggerPulse(settlement.id, [friend.id]);
     }
 
+    setSettleTarget(null);
     showToast(
       `📲 ${friend.name.toUpperCase()}'S PHONE`,
-      `🤝 1-Tap Settlement of ${formatRupees(absAmount)} recorded. Balance is now ₹0!`
+      isFull
+        ? `🤝 ${methodLabel} settlement of ${formatRupees(settlePaise)} recorded. Balance is ₹0!`
+        : `🤝 Partial ${methodLabel} settlement of ${formatRupees(settlePaise)} recorded.`
     );
+  };
+
+  const handleInstallPwa = async () => {
+    if (!deferredInstallPrompt) return;
+    try {
+      deferredInstallPrompt.prompt();
+      await deferredInstallPrompt.userChoice;
+    } finally {
+      setDeferredInstallPrompt(null);
+    }
   };
 
   const handleAddFriend = async (newFriend) => {
@@ -938,6 +1007,19 @@ export default function App() {
 
               <button
                 type="button"
+                onClick={() => setActiveTab('insights')}
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                  activeTab === 'insights'
+                    ? 'bg-[#18191D] text-white'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                }`}
+              >
+                <BarChart3 className="h-4 w-4" />
+                <span>Insights</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => setNotifModalOpen(true)}
                 className="flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-white"
               >
@@ -961,6 +1043,17 @@ export default function App() {
               <Plus className="h-4 w-4" strokeWidth={2.5} />
               <span>Log Expense</span>
             </button>
+
+            {deferredInstallPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallPwa}
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Install App</span>
+              </button>
+            )}
           </div>
 
           {/* Desktop Profile Card Footer */}
@@ -1228,6 +1321,15 @@ export default function App() {
                   )}
                 </section>
               </>
+            ) : activeTab === 'insights' ? (
+              <InsightsView
+                friends={friends}
+                expenses={expenses}
+                friendsMap={friendsMap}
+                ledgerSummary={ledgerSummary}
+                onSelectFriend={(fid) => setDrawerFriendId(fid)}
+                onExportToast={(header, msg) => showToast(header, msg)}
+              />
             ) : (
               /* Friends Directory Tab — 1-col on mobile, 2-col grid on tablet+ */
               <section className="space-y-3 p-3 sm:p-4">
@@ -1319,12 +1421,12 @@ export default function App() {
           {/* Bottom Docked Navigation (Phones & Tablets < lg; hidden on Desktop) */}
           <nav
             aria-label="Primary Navigation"
-            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-6 pt-2.5 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
+            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-4 pt-2.5 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
           >
             <button
               type="button"
               onClick={() => setActiveTab('feed')}
-              className={`flex h-10 w-20 items-center justify-center rounded-full transition-colors ${
+              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
                 activeTab === 'feed'
                   ? 'bg-[#1D1E22] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
@@ -1332,6 +1434,19 @@ export default function App() {
               aria-label="Home"
             >
               <Home className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('insights')}
+              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+                activeTab === 'insights'
+                  ? 'bg-[#1D1E22] text-white'
+                  : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+              aria-label="Insights"
+            >
+              <BarChart3 className="h-5 w-5" />
             </button>
 
             <button
@@ -1347,7 +1462,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('friends')}
-              className={`flex h-10 w-20 items-center justify-center rounded-full transition-colors ${
+              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
                 activeTab === 'friends'
                   ? 'bg-[#1D1E22] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
@@ -1461,6 +1576,14 @@ export default function App() {
         onMarkOneRead={handleMarkOneRead}
         browserPermission={browserPermission}
         onEnableBrowserAlerts={handleEnableBrowserAlerts}
+      />
+
+      <SettleUpModal
+        isOpen={Boolean(settleTarget)}
+        friend={settleTarget?.friend || null}
+        netPaise={settleTarget?.netPaise || 0}
+        onClose={() => setSettleTarget(null)}
+        onConfirmSettle={handleConfirmSettle}
       />
 
       <SqlSetupModal
