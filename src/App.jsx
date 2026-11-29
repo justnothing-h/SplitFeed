@@ -29,6 +29,7 @@ import {
   formatRupees,
   analyzeExpenseForYou,
 } from './engine/ledger.js';
+import { canSettleCash, evaluateSettlementGate } from './engine/analytics.js';
 import { isSupabaseConfigured, supabase } from './lib/supabaseClient.js';
 import {
   fetchMyProfile,
@@ -677,6 +678,14 @@ export default function App() {
 
   const handleQuickSettle = async (friend, netPaise) => {
     if (!friend || netPaise === 0) return;
+    if (!canSettleCash(netPaise)) {
+      showToast(
+        '🔒 CASH LOCKED',
+        `Only ${friend.name} (who paid the split) can confirm Cash. Opening UPI / QR instead.`
+      );
+      handleSettleUp(friend, netPaise);
+      return;
+    }
     setDrawerFriendId(null);
     await handleConfirmSettle({
       friend,
@@ -718,8 +727,27 @@ export default function App() {
     }
   };
 
-  const handleConfirmSettle = async ({ friend, netPaise, settlePaise, method }) => {
+  const handleConfirmSettle = async ({
+    friend,
+    netPaise,
+    settlePaise,
+    method,
+    upiId = '',
+    upiConfirmed = false,
+    upiRef = '',
+  }) => {
     if (!friend || settlePaise <= 0) return;
+    const gate = evaluateSettlementGate({
+      method,
+      netPaise,
+      settlePaise,
+      upiId,
+      upiConfirmed,
+    });
+    if (!gate.allowed) {
+      showToast('🔒 SETTLEMENT BLOCKED', gate.reason);
+      return;
+    }
     const now = new Date();
     const formattedTime = now.toLocaleTimeString('en-US', {
       hour: '2-digit',
@@ -727,6 +755,7 @@ export default function App() {
       hour12: true,
     });
     const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
+    const refTag = upiRef ? ` • UTR ${upiRef}` : '';
     const isFull = settlePaise >= Math.abs(netPaise);
 
     const settlement = {
@@ -750,7 +779,7 @@ export default function App() {
           id: `aud-${Date.now()}`,
           action: 'settled',
           actorName: user.name,
-          summaryText: `Settled via ${methodLabel} by ${user.name} (${formatRupees(settlePaise)}) at ${formattedTime}`,
+          summaryText: `Verified ${methodLabel} settlement by ${user.name} (${formatRupees(settlePaise)}${refTag}) at ${formattedTime}`,
           newTotalPaise: settlePaise,
           createdAt: Date.now(),
         },

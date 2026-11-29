@@ -255,3 +255,61 @@ export function buildUpiDeepLink({ upiId, payeeName, amountPaise, note }) {
     `tn=${encodeURIComponent(cleanNote)}`,
   ].join('&').replace(/^/, 'upi://pay?');
 }
+
+/**
+ * Only the creditor (netPaise > 0 — the person who fronted/paid the split money)
+ * can settle via Cash. Debtors (netPaise < 0) cannot self-clear via Cash.
+ */
+export function canSettleCash(netPaise) {
+  return Number(netPaise || 0) > 0;
+}
+
+/**
+ * Settlement verification & authorization gate:
+ * - Cash settlements require netPaise > 0 (creditor who paid the split only).
+ * - UPI / QR settlements are blocked until valid VPA exists AND payment status
+ *   is explicitly confirmed as successful (`upiConfirmed === true`).
+ */
+export function evaluateSettlementGate({
+  method,
+  netPaise,
+  settlePaise,
+  upiId,
+  upiConfirmed,
+}) {
+  const absNet = Math.abs(netPaise || 0);
+  if (absNet <= 0 || !settlePaise || settlePaise <= 0 || settlePaise > absNet) {
+    return {
+      allowed: false,
+      reason: 'Enter a valid settlement amount within the outstanding balance.',
+    };
+  }
+
+  if (method === 'cash') {
+    if (!canSettleCash(netPaise)) {
+      return {
+        allowed: false,
+        reason: 'Cash settlements can only be confirmed by the person who paid the split.',
+      };
+    }
+    return { allowed: true, reason: '' };
+  }
+
+  if (method === 'upi') {
+    if (!isValidUpiId(upiId)) {
+      return {
+        allowed: false,
+        reason: 'Valid UPI ID & QR code required before settling via UPI.',
+      };
+    }
+    if (!upiConfirmed) {
+      return {
+        allowed: false,
+        reason: 'Settlement is blocked until UPI / QR payment status is confirmed successful.',
+      };
+    }
+    return { allowed: true, reason: '' };
+  }
+
+  return { allowed: false, reason: 'Unsupported settlement method.' };
+}

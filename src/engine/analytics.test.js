@@ -5,6 +5,8 @@ import {
   generateLedgerCSV,
   buildUpiDeepLink,
   isValidUpiId,
+  canSettleCash,
+  evaluateSettlementGate,
   getAvailableMonths,
 } from './analytics.js';
 
@@ -120,5 +122,52 @@ describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
     expect(
       buildUpiDeepLink({ upiId: '', payeeName: 'Amit', amountPaise: 1000 })
     ).toBe('');
+  });
+
+  it('blocks unconfirmed UPI/QR settlements and restricts Cash settlement to who paid the split', () => {
+    // Only creditor (netPaise > 0) can mark Cash received
+    expect(canSettleCash(10000)).toBe(true);
+    expect(canSettleCash(-10000)).toBe(false);
+    expect(canSettleCash(0)).toBe(false);
+
+    // Cash blocked when you owe friend (friend paid the split)
+    expect(
+      evaluateSettlementGate({
+        method: 'cash',
+        netPaise: -5000,
+        settlePaise: 5000,
+      }).allowed
+    ).toBe(false);
+
+    // Cash allowed when friend owes you (you paid the split)
+    expect(
+      evaluateSettlementGate({
+        method: 'cash',
+        netPaise: 5000,
+        settlePaise: 5000,
+      }).allowed
+    ).toBe(true);
+
+    // UPI blocked until explicitly confirmed successful
+    expect(
+      evaluateSettlementGate({
+        method: 'upi',
+        netPaise: -5000,
+        settlePaise: 5000,
+        upiId: 'amit@okaxis',
+        upiConfirmed: false,
+      }).allowed
+    ).toBe(false);
+
+    // UPI allowed once valid VPA + explicit confirmation provided
+    expect(
+      evaluateSettlementGate({
+        method: 'upi',
+        netPaise: -5000,
+        settlePaise: 5000,
+        upiId: 'amit@okaxis',
+        upiConfirmed: true,
+      }).allowed
+    ).toBe(true);
   });
 });
