@@ -20,6 +20,7 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
       avatarId: f.linked_profile?.avatar_id || f.avatar_id || 'orb',
       avatarUrl: f.linked_profile?.avatar_url || f.avatar_url || null,
       accentColor: f.linked_profile?.accent_color || f.accent_color || '#00F0FF',
+      upiId: f.linked_profile?.upi_id || f.upi_id || '',
       linkedUserId: f.linked_user_id || null,
       isShadow: !f.linked_user_id,
     };
@@ -176,6 +177,9 @@ export async function completeOnboardingProfile(userId, fields) {
   if (fields.avatarUrl !== undefined) {
     upsertBody.avatar_url = fields.avatarUrl || null;
   }
+  if (fields.upiId !== undefined) {
+    upsertBody.upi_id = fields.upiId?.trim() || null;
+  }
 
   const { data: updated, error: updateErr } = await supabase
     .from('profiles')
@@ -224,7 +228,7 @@ export async function fetchCloudLedger(currentUserId) {
 
   const friendsPromise = supabase
     .from('friends')
-    .select('*, linked_profile:profiles!friends_linked_user_id_fkey(avatar_url, avatar_id, accent_color)')
+    .select('*, linked_profile:profiles!friends_linked_user_id_fkey(avatar_url, avatar_id, accent_color, upi_id)')
     .eq('owner_id', currentUserId)
     .order('created_at', { ascending: true });
 
@@ -369,6 +373,26 @@ export async function saveCloudExpense(expense) {
   const { data, error } = await supabase.rpc('create_expense_with_splits', rpcPayload);
   if (error) throw error;
   return data;
+}
+
+export async function saveCloudMyUpiId(userId, upiId) {
+  if (!supabase || !userId) return;
+  const cleaned = (upiId || '').trim() || null;
+  const { error } = await supabase
+    .from('profiles')
+    .update({ upi_id: cleaned })
+    .eq('id', userId);
+  if (error) throw error;
+}
+
+export async function saveCloudFriendUpiId(friendId, upiId) {
+  if (!supabase || !friendId) return;
+  const cleaned = (upiId || '').trim() || null;
+  const { error } = await supabase
+    .from('friends')
+    .update({ upi_id: cleaned })
+    .eq('id', friendId);
+  if (error) throw error;
 }
 
 export async function deleteCloudExpense(expenseId) {

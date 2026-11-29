@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus } from 'lucide-react';
+import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus, QrCode } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
@@ -136,24 +136,36 @@ export function FriendDrawer({
             </p>
           )}
 
-          {/* Action Row: 1-Tap Settle Up + Split New Bill */}
-          <div className="mt-3 flex gap-2">
+          {/* Action Row: Open Verified Settlement Sheet (UPI/QR or Payee-Only Cash) + Split */}
+          <div className="mt-3 flex flex-wrap gap-2">
             <button
               type="button"
               disabled={net === 0}
               onClick={() => onSettleUp(friend, net)}
-              className={`brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border py-2.5 font-mono-num text-xs font-bold uppercase transition-all ${
-                net !== 0
-                  ? 'border-[#00F0FF] bg-[#00F0FF] text-[#090A0F] shadow-[2px_2px_0px_#232736]'
-                  : 'cursor-not-allowed border-[#232736] bg-[#171A24] text-slate-500'
+              className={`brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 font-mono-num text-xs font-bold uppercase transition-all ${
+                net > 0
+                  ? 'border-white bg-white text-[#0A0A0C] hover:opacity-90'
+                  : net < 0
+                    ? 'border-[#A3E635] bg-[#A3E635] text-[#0A0A0C] hover:opacity-90'
+                    : 'cursor-not-allowed border-[#232736] bg-[#171A24] text-slate-500'
               }`}
             >
-              <Handshake className="h-4 w-4" />
-              {net > 0
-                ? `1-Tap Settle (+${formatRupees(net)})`
-                : net < 0
-                  ? `1-Tap Settle (-${formatRupees(Math.abs(net))})`
-                  : 'All Settled (₹0)'}
+              {net > 0 ? (
+                <>
+                  <Handshake className="h-4 w-4" />
+                  <span>Settle Up (+{formatRupees(net)})</span>
+                </>
+              ) : net < 0 ? (
+                <>
+                  <QrCode className="h-4 w-4" />
+                  <span>Pay &amp; Settle (-{formatRupees(Math.abs(net))})</span>
+                </>
+              ) : (
+                <>
+                  <Handshake className="h-4 w-4" />
+                  <span>All Settled (₹0)</span>
+                </>
+              )}
             </button>
 
             <button
@@ -165,6 +177,11 @@ export function FriendDrawer({
               <span>Split</span>
             </button>
           </div>
+          {net < 0 && (
+            <p className="mt-2 font-mono-num text-[10px] text-zinc-400">
+              Cash ownership belongs solely to <strong className="text-zinc-200">{friend.name}</strong>. Complete payment via UPI / QR to unlock 1-tap settlement.
+            </p>
+          )}
         </div>
 
         {/* Filtered Shared History */}
