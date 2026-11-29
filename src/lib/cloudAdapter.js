@@ -17,8 +17,9 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
       id: f.id,
       name: f.name,
       handle: f.contact_value || '',
-      avatarId: f.avatar_id || 'orb',
-      accentColor: f.accent_color || '#00F0FF',
+      avatarId: f.linked_profile?.avatar_id || f.avatar_id || 'orb',
+      avatarUrl: f.linked_profile?.avatar_url || f.avatar_url || null,
+      accentColor: f.linked_profile?.accent_color || f.accent_color || '#00F0FF',
       linkedUserId: f.linked_user_id || null,
       isShadow: !f.linked_user_id,
     };
@@ -134,15 +135,23 @@ export async function checkHandleAvailable(handle) {
 
 export async function searchRegisteredUsers(query = '') {
   if (!supabase) return [];
-  const { data, error } = await supabase.rpc('search_registered_users', {
+  let { data, error } = await supabase.rpc('search_registered_users_v2', {
     p_query: query.trim(),
   });
+  if (error && isSchemaMissingError(error)) {
+    const fallback = await supabase.rpc('search_registered_users', {
+      p_query: query.trim(),
+    });
+    data = fallback.data;
+    error = fallback.error;
+  }
   if (error) return [];
   return (data || []).map((row) => ({
     userId: row.user_id,
     displayName: row.display_name,
     handle: row.handle,
     avatarId: row.avatar_id || 'orb',
+    avatarUrl: row.avatar_url || null,
     accentColor: row.accent_color || '#E4E4E7',
     contactHint: row.contact_hint || row.handle,
     alreadyAdded: Boolean(row.already_added),
@@ -152,20 +161,25 @@ export async function searchRegisteredUsers(query = '') {
 export async function completeOnboardingProfile(userId, fields) {
   if (!supabase) throw new Error('Supabase not configured');
 
+  const upsertBody = {
+    id: userId,
+    display_name: fields.displayName.trim(),
+    handle:
+      fields.handle.trim() ||
+      `@${fields.displayName.trim().toLowerCase().replace(/\s+/g, '')}`,
+    phone: fields.phone?.trim() || null,
+    email: fields.email?.trim() || null,
+    avatar_id: fields.avatarId,
+    accent_color: fields.accentColor,
+    onboarded: true,
+  };
+  if (fields.avatarUrl !== undefined) {
+    upsertBody.avatar_url = fields.avatarUrl || null;
+  }
+
   const { data: updated, error: updateErr } = await supabase
     .from('profiles')
-    .upsert({
-      id: userId,
-      display_name: fields.displayName.trim(),
-      handle:
-        fields.handle.trim() ||
-        `@${fields.displayName.trim().toLowerCase().replace(/\s+/g, '')}`,
-      phone: fields.phone?.trim() || null,
-      email: fields.email?.trim() || null,
-      avatar_id: fields.avatarId,
-      accent_color: fields.accentColor,
-      onboarded: true,
-    })
+    .upsert(upsertBody)
     .select('*')
     .single();
 
@@ -210,7 +224,7 @@ export async function fetchCloudLedger(currentUserId) {
 
   const friendsPromise = supabase
     .from('friends')
-    .select('*')
+    .select('*, linked_profile:profiles!friends_linked_user_id_fkey(avatar_url, avatar_id, accent_color)')
     .eq('owner_id', currentUserId)
     .order('created_at', { ascending: true });
 
@@ -314,6 +328,7 @@ export async function addCloudFriend(currentUserId, friendInput) {
     name: data.name,
     handle: data.contact_value,
     avatarId: data.avatar_id,
+    avatarUrl: friendInput.avatarUrl || null,
     accentColor: data.accent_color,
     linkedUserId: data.linked_user_id || null,
     isShadow: !data.linked_user_id,

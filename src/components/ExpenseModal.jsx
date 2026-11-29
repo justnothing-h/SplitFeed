@@ -244,7 +244,7 @@ export function ExpenseModal({
   };
 
   const getMemberInfo = (id) => {
-    if (id === 'you') return { id: 'you', name: 'You', avatarId: user.avatarId, accentColor: user.accentColor };
+    if (id === 'you') return { id: 'you', name: 'You', avatarId: user.avatarId, avatarUrl: user.avatarUrl, accentColor: user.accentColor };
     return friends.find((f) => f.id === id) || { id, name: 'Friend', avatarId: 'orb', accentColor: '#64748B' };
   };
 
@@ -390,7 +390,7 @@ export function ExpenseModal({
                     : 'border-[#232736] bg-[#12141D] text-slate-300'
                 }`}
               >
-                <FunkyLogo avatarId={user.avatarId} accentColor={user.accentColor} size={18} />
+                <FunkyLogo avatarId={user.avatarId} avatarUrl={user.avatarUrl} accentColor={user.accentColor} size={18} />
                 <span>You</span>
               </button>
               {friends.map((f) => {
@@ -406,7 +406,7 @@ export function ExpenseModal({
                         : 'border-[#232736] bg-[#12141D] text-slate-300'
                     }`}
                   >
-                    <FunkyLogo avatarId={f.avatarId} accentColor={f.accentColor} size={18} />
+                    <FunkyLogo avatarId={f.avatarId} avatarUrl={f.avatarUrl} accentColor={f.accentColor} size={18} />
                     <span>{f.name}</span>
                   </button>
                 );
@@ -450,7 +450,7 @@ export function ExpenseModal({
                     : 'Tap to toggle your personal share (e.g., off if you paid 100% on behalf of friends)'
                 }
               >
-                <FunkyLogo avatarId={user.avatarId} accentColor={user.accentColor} size={20} />
+                <FunkyLogo avatarId={user.avatarId} avatarUrl={user.avatarUrl} accentColor={user.accentColor} size={20} />
                 <span>You</span>
                 {includeYou && <Check className="h-3 w-3" />}
               </button>
@@ -469,7 +469,7 @@ export function ExpenseModal({
                         : 'border-[#232736] bg-[#12141D] text-slate-400 hover:border-slate-600'
                     }`}
                   >
-                    <FunkyLogo avatarId={f.avatarId} accentColor={f.accentColor} size={20} />
+                    <FunkyLogo avatarId={f.avatarId} avatarUrl={f.avatarUrl} accentColor={f.accentColor} size={20} />
                     <span>{f.name}</span>
                     {isPayer && (
                       <span className="rounded bg-[#FF3366] px-1 text-[9px] font-bold text-white">
@@ -522,6 +522,7 @@ export function ExpenseModal({
                       <div className="flex items-center gap-2 min-w-0">
                         <FunkyLogo
                           avatarId={member.avatarId}
+                          avatarUrl={member.avatarUrl}
                           accentColor={member.accentColor}
                           size={22}
                         />

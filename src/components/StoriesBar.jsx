@@ -45,8 +45,9 @@ export function StoriesBar({
             <div className="flex h-full w-full items-center justify-center rounded-full bg-[#111215] overflow-hidden">
               <FunkyLogo
                 avatarId={user.avatarId}
+                avatarUrl={user.avatarUrl}
                 accentColor="#F5F5F7"
-                size={44}
+                size={46}
               />
             </div>
           </div>
@@ -102,8 +103,9 @@ export function StoriesBar({
                 <div className="flex h-full w-full items-center justify-center rounded-full bg-[#111215] overflow-hidden">
                   <FunkyLogo
                     avatarId={friend.avatarId}
+                    avatarUrl={friend.avatarUrl}
                     accentColor="#E4E4E7"
-                    size={44}
+                    size={46}
                   />
                 </div>
               </div>

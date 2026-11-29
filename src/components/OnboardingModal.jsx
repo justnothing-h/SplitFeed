@@ -1,24 +1,32 @@
-import React, { useState, useEffect } from 'react';
-import { Sparkles, Check, AlertCircle, X } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Sparkles, Check, AlertCircle, X, ImagePlus, RotateCcw } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FUNKY_AVATARS, ACCENT_COLORS } from '../data/demoData.js';
 import { checkHandleAvailable } from '../lib/cloudAdapter.js';
+import { uploadProfileAvatar } from '../lib/avatarUpload.js';
 
 /**
  * First-Time User Profile Onboarding & Edit Profile Modal
- * Enforces unique @handle availability against public.profiles.
+ * - Defaults to Google OAuth profile picture when available
+ * - Supports custom profile picture upload from gallery
+ * - Enforces unique @handle availability against public.profiles in Cloud Mode
  */
 export function OnboardingModal({
-  initialEmail,
-  initialPhone,
-  initialName,
+  userId = null,
+  initialEmail = '',
+  initialPhone = '',
+  initialName = '',
   initialHandle = '',
   initialAvatarId = 'prism',
+  initialAvatarUrl = null,
+  googleAvatarUrl = null,
   initialAccentColor = '#CCFF00',
   isEditing = false,
+  isCloudActive = true,
   onClose = null,
   onComplete,
 }) {
+  const fileInputRef = useRef(null);
   const [displayName, setDisplayName] = useState(initialName || '');
   const [handle, setHandle] = useState(
     initialHandle ||
@@ -26,12 +34,18 @@ export function OnboardingModal({
   );
   const [phone, setPhone] = useState(initialPhone || '');
   const [avatarId, setAvatarId] = useState(initialAvatarId || 'prism');
+  const [avatarUrl, setAvatarUrl] = useState(initialAvatarUrl || googleAvatarUrl || null);
   const [accentColor, setAccentColor] = useState(initialAccentColor || '#CCFF00');
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [handleState, setHandleState] = useState('idle'); // 'idle' | 'checking' | 'available' | 'taken'
 
   useEffect(() => {
+    if (!isCloudActive) {
+      setHandleState('idle');
+      return;
+    }
     const cleaned = handle.replace(/^@+/, '').trim();
     if (!cleaned || cleaned.length < 2) {
       setHandleState('idle');
@@ -51,7 +65,23 @@ export function OnboardingModal({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [handle]);
+  }, [handle, isCloudActive]);
+
+  const handleGallerySelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    setError('');
+    try {
+      const uploadedUrl = await uploadProfileAvatar(file, isCloudActive ? userId : null);
+      setAvatarUrl(uploadedUrl);
+    } catch (err) {
+      setError(err.message || 'Could not process image.');
+    } finally {
+      setUploadingPhoto(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -69,6 +99,7 @@ export function OnboardingModal({
         phone: phone.trim() || null,
         email: initialEmail || null,
         avatarId,
+        avatarUrl,
         accentColor,
       });
     } catch (err) {
@@ -86,7 +117,7 @@ export function OnboardingModal({
               {isEditing ? 'ACCOUNT' : 'IDENTITY SETUP'}
             </span>
             <h2 className="font-display text-lg font-bold text-white">
-              {isEditing ? 'Edit Profile' : 'Claim Unique Handle'}
+              {isEditing ? 'Edit Profile' : 'Setup Your Profile'}
             </h2>
           </div>
           {isEditing && onClose ? (
@@ -104,20 +135,67 @@ export function OnboardingModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
+          {/* Avatar Preview + Gallery Picker */}
           <div className="flex items-center gap-4 rounded-2xl border border-white/[0.06] bg-[#0F1013] p-3.5">
             <div
               className="rounded-full p-[2.5px]"
               style={{ border: `2px solid ${accentColor}` }}
             >
-              <FunkyLogo avatarId={avatarId} accentColor={accentColor} size={50} />
+              <FunkyLogo
+                avatarId={avatarId}
+                avatarUrl={avatarUrl}
+                accentColor={accentColor}
+                size={54}
+              />
             </div>
-            <div>
-              <p className="text-sm font-bold text-white">
+
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-white">
                 {displayName.trim() || 'Your Name'}
               </p>
-              <p className="font-mono-num text-[11px] text-zinc-400">
+              <p className="truncate font-mono-num text-[11px] text-zinc-400">
                 {handle.trim() || '@handle'}
               </p>
+
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleGallerySelect}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingPhoto}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-mono-num text-[10px] font-bold text-[#0A0A0C] hover:opacity-90 disabled:opacity-50"
+                >
+                  <ImagePlus className="h-3 w-3" />
+                  <span>{uploadingPhoto ? 'UPLOADING...' : 'FROM GALLERY'}</span>
+                </button>
+
+                {googleAvatarUrl && avatarUrl !== googleAvatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl(googleAvatarUrl)}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 font-mono-num text-[10px] text-zinc-300 hover:text-white"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>GOOGLE</span>
+                  </button>
+                )}
+
+                {avatarUrl && (
+                  <button
+                    type="button"
+                    onClick={() => setAvatarUrl(null)}
+                    className="rounded-full border border-white/10 px-2 py-1 font-mono-num text-[10px] text-zinc-400 hover:text-white"
+                  >
+                    USE SVG
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -167,31 +245,36 @@ export function OnboardingModal({
             </div>
           </div>
 
-          <div>
-            <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-              PHONE (UNIQUE • LINKS SHADOW BILLS)
-            </label>
-            <input
-              type="tel"
-              placeholder="+91 98110 42108"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-            />
-          </div>
+          {isCloudActive && (
+            <div>
+              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
+                PHONE (UNIQUE • LINKS SHADOW BILLS)
+              </label>
+              <input
+                type="tel"
+                placeholder="+91 98110 42108"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+              />
+            </div>
+          )}
 
           <div>
             <label className="mb-1.5 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-              LOGO
+              FALLBACK SVG ICON
             </label>
             <div className="grid grid-cols-4 gap-2">
               {FUNKY_AVATARS.map((av) => (
                 <button
                   key={av.id}
                   type="button"
-                  onClick={() => setAvatarId(av.id)}
+                  onClick={() => {
+                    setAvatarId(av.id);
+                    setAvatarUrl(null);
+                  }}
                   className={`flex flex-col items-center gap-1 rounded-xl border p-2 transition-colors ${
-                    avatarId === av.id
+                    !avatarUrl && avatarId === av.id
                       ? 'border-white bg-white/[0.06]'
                       : 'border-white/[0.06] bg-[#141518] hover:border-white/20'
                   }`}
@@ -230,7 +313,7 @@ export function OnboardingModal({
 
           <button
             type="submit"
-            disabled={saving || !displayName.trim() || handleState === 'taken'}
+            disabled={saving || uploadingPhoto || !displayName.trim() || handleState === 'taken'}
             className="brutal-btn w-full rounded-xl bg-white py-3 font-display text-sm font-bold text-[#0A0A0C] disabled:opacity-50"
           >
             {saving ? 'Saving...' : isEditing ? 'Save Profile' : 'Enter SplitFeed'}

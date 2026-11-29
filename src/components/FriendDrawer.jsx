@@ -47,6 +47,7 @@ export function FriendDrawer({
             >
               <FunkyLogo
                 avatarId={friend.avatarId}
+                avatarUrl={friend.avatarUrl}
                 accentColor={friend.accentColor}
                 size={42}
               />

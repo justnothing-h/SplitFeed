@@ -1,18 +1,21 @@
-import React, { useState, useEffect } from 'react';
-import { X, Search, Check, UserPlus } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Search, Check, UserPlus, ImagePlus } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FUNKY_AVATARS, ACCENT_COLORS } from '../data/demoData.js';
 import { searchRegisteredUsers } from '../lib/cloudAdapter.js';
+import { compressImageFile } from '../lib/avatarUpload.js';
 
 /**
  * Add Friend Modal:
- * - In Cloud Mode: searches live registered SplitFeed users first (zero-typo linking + automatic 2-way sync!)
- * - Fallback: create a Shadow Profile for friends who haven't joined yet.
+ * - In Cloud Mode: searches live registered SplitFeed users first (with Google/custom profile pictures!)
+ * - Fallback: create a Shadow/Local friend with optional gallery photo or SVG logo.
  */
 export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = false }) {
+  const fileInputRef = useRef(null);
   const [name, setName] = useState('');
   const [handle, setHandle] = useState('');
   const [avatarId, setAvatarId] = useState('alien');
+  const [avatarUrl, setAvatarUrl] = useState(null);
   const [accentColor, setAccentColor] = useState('#E4E4E7');
   const [directoryQuery, setDirectoryQuery] = useState('');
   const [directoryResults, setDirectoryResults] = useState([]);
@@ -49,11 +52,25 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
       name: userRow.displayName,
       handle: userRow.contactHint || userRow.handle,
       avatarId: userRow.avatarId,
+      avatarUrl: userRow.avatarUrl || null,
       accentColor: userRow.accentColor,
       linkedUserId: userRow.userId,
     });
     setDirectoryQuery('');
     onClose();
+  };
+
+  const handleFriendPhoto = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const { dataUrl } = await compressImageFile(file, 160, 0.8);
+      setAvatarUrl(dataUrl);
+    } catch {
+      // Ignore invalid image
+    } finally {
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
   };
 
   const handleSubmitShadow = async (e) => {
@@ -64,10 +81,12 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
       name: name.trim(),
       handle: handle.trim() || `@${name.trim().toLowerCase().replace(/\s+/g, '')}`,
       avatarId,
+      avatarUrl,
       accentColor,
     });
     setName('');
     setHandle('');
+    setAvatarUrl(null);
     onClose();
   };
 
@@ -123,6 +142,7 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
                     <div className="flex items-center gap-2.5 min-w-0">
                       <FunkyLogo
                         avatarId={u.avatarId}
+                        avatarUrl={u.avatarUrl}
                         accentColor={u.accentColor}
                         size={30}
                       />
@@ -199,14 +219,52 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
             </div>
           </div>
 
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <FunkyLogo
+                avatarId={avatarId}
+                avatarUrl={avatarUrl}
+                accentColor={accentColor}
+                size={34}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFriendPhoto}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 font-mono-num text-[10px] text-zinc-200 hover:border-white/30"
+              >
+                <ImagePlus className="h-3 w-3" />
+                <span>{avatarUrl ? 'CHANGE PHOTO' : 'GALLERY PHOTO'}</span>
+              </button>
+              {avatarUrl && (
+                <button
+                  type="button"
+                  onClick={() => setAvatarUrl(null)}
+                  className="font-mono-num text-[10px] text-zinc-400 hover:text-white"
+                >
+                  SVG
+                </button>
+              )}
+            </div>
+          </div>
+
           <div className="grid grid-cols-4 gap-2">
             {FUNKY_AVATARS.map((av) => (
               <button
                 key={av.id}
                 type="button"
-                onClick={() => setAvatarId(av.id)}
+                onClick={() => {
+                  setAvatarId(av.id);
+                  setAvatarUrl(null);
+                }}
                 className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition-colors ${
-                  avatarId === av.id
+                  !avatarUrl && avatarId === av.id
                     ? 'border-white bg-white/[0.06]'
                     : 'border-white/[0.06] bg-[#141518]'
                 }`}

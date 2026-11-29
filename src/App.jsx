@@ -62,11 +62,23 @@ import { OnboardingModal } from './components/OnboardingModal.jsx';
 import { SqlSetupModal } from './components/SqlSetupModal.jsx';
 
 const STORAGE_KEYS = {
+  USER: 'splitfeed_phase1_user_v1',
   FRIENDS: 'splitfeed_phase1_friends_v1',
   EXPENSES: 'splitfeed_phase1_expenses_v1',
   NOTIFICATIONS: 'splitfeed_phase3_notifications_v1',
   MODE: 'splitfeed_data_mode_v2',
 };
+
+function loadObjectFromStorage(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? { ...fallback, ...parsed } : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function loadFromStorage(key, fallbackFactory) {
   try {
@@ -109,6 +121,9 @@ export default function App() {
   const [realtimeConnected, setRealtimeConnected] = useState(false);
 
   // Local Mode State
+  const [localUser, setLocalUser] = useState(() =>
+    loadObjectFromStorage(STORAGE_KEYS.USER, INITIAL_USER)
+  );
   const [localFriends, setLocalFriends] = useState(() =>
     loadFromStorage(STORAGE_KEYS.FRIENDS, createDemoFriends)
   );
@@ -181,6 +196,14 @@ export default function App() {
       // Ignore
     }
   }, [dataMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(localUser));
+    } catch {
+      // Ignore
+    }
+  }, [localUser]);
 
   useEffect(() => {
     try {
@@ -353,6 +376,11 @@ export default function App() {
     };
   }, [isCloudActive, session?.user?.id, cloudProfile?.onboarded, triggerPulse, showToast]);
 
+  const googleAvatarUrl =
+    session?.user?.user_metadata?.avatar_url ||
+    session?.user?.user_metadata?.picture ||
+    null;
+
   const user = useMemo(() => {
     if (isCloudActive && cloudProfile) {
       return {
@@ -360,11 +388,12 @@ export default function App() {
         name: cloudProfile.display_name || 'You',
         handle: cloudProfile.handle || '@user',
         avatarId: cloudProfile.avatar_id || 'prism',
+        avatarUrl: cloudProfile.avatar_url || googleAvatarUrl || null,
         accentColor: cloudProfile.accent_color || '#CCFF00',
       };
     }
-    return INITIAL_USER;
-  }, [isCloudActive, cloudProfile]);
+    return localUser;
+  }, [isCloudActive, cloudProfile, googleAvatarUrl, localUser]);
 
   const friends = isCloudActive ? cloudFriends : localFriends;
   const expenses = isCloudActive ? cloudExpenses : localExpenses;
@@ -831,6 +860,7 @@ export default function App() {
   ) {
     return (
       <OnboardingModal
+        userId={session.user.id}
         initialEmail={session.user.email || ''}
         initialPhone={session.user.phone || ''}
         initialName={
@@ -838,6 +868,9 @@ export default function App() {
             ? cloudProfile.display_name
             : session.user.user_metadata?.full_name || ''
         }
+        initialAvatarUrl={cloudProfile?.avatar_url || googleAvatarUrl}
+        googleAvatarUrl={googleAvatarUrl}
+        isCloudActive
         onComplete={handleCompleteOnboarding}
       />
     );
@@ -1081,15 +1114,13 @@ export default function App() {
                     Friends ({friends.length})
                   </h2>
                   <div className="flex items-center gap-3">
-                    {isCloudActive && (
-                      <button
-                        type="button"
-                        onClick={() => setEditProfileOpen(true)}
-                        className="text-xs font-medium text-zinc-400 hover:text-white"
-                      >
-                        My Profile
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => setEditProfileOpen(true)}
+                      className="text-xs font-medium text-zinc-400 hover:text-white"
+                    >
+                      My Profile
+                    </button>
                     <button
                       type="button"
                       onClick={() => setAddFriendOpen(true)}
@@ -1126,6 +1157,7 @@ export default function App() {
                           >
                             <FunkyLogo
                               avatarId={friend.avatarId}
+                              avatarUrl={friend.avatarUrl}
                               accentColor="#E4E4E7"
                               size={38}
                             />
@@ -1255,19 +1287,41 @@ export default function App() {
         isCloudActive={isCloudActive}
       />
 
-      {editProfileOpen && isCloudActive && (
+      {editProfileOpen && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/80">
           <OnboardingModal
-            initialEmail={session?.user?.email || cloudProfile?.email || ''}
-            initialPhone={cloudProfile?.phone || session?.user?.phone || ''}
-            initialName={cloudProfile?.display_name || ''}
-            initialHandle={cloudProfile?.handle || ''}
-            initialAvatarId={cloudProfile?.avatar_id || 'prism'}
-            initialAccentColor={cloudProfile?.accent_color || '#CCFF00'}
+            userId={isCloudActive ? session?.user?.id : null}
+            initialEmail={
+              isCloudActive ? session?.user?.email || cloudProfile?.email || '' : ''
+            }
+            initialPhone={
+              isCloudActive
+                ? cloudProfile?.phone || session?.user?.phone || ''
+                : ''
+            }
+            initialName={user.name}
+            initialHandle={user.handle}
+            initialAvatarId={user.avatarId}
+            initialAvatarUrl={user.avatarUrl || null}
+            googleAvatarUrl={isCloudActive ? googleAvatarUrl : null}
+            initialAccentColor={user.accentColor}
             isEditing
+            isCloudActive={isCloudActive}
             onClose={() => setEditProfileOpen(false)}
             onComplete={async (fields) => {
-              await handleCompleteOnboarding(fields);
+              if (isCloudActive) {
+                await handleCompleteOnboarding(fields);
+              } else {
+                setLocalUser((prev) => ({
+                  ...prev,
+                  name: fields.displayName,
+                  handle: fields.handle,
+                  avatarId: fields.avatarId,
+                  avatarUrl: fields.avatarUrl || null,
+                  accentColor: fields.accentColor,
+                }));
+                showToast('⚡ PROFILE UPDATED', `Updated profile for ${fields.displayName}`);
+              }
               setEditProfileOpen(false);
             }}
           />

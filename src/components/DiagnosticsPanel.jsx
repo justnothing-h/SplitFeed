@@ -71,6 +71,7 @@ export function DiagnosticsPanel({
                 <div className="flex items-center gap-2.5 min-w-0">
                   <FunkyLogo
                     avatarId={friend.avatarId}
+                    avatarUrl={friend.avatarUrl}
                     accentColor="#E4E4E7"
                     size={24}
                   />

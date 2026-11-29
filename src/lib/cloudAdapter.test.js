@@ -53,12 +53,20 @@ describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
         avatar_id: 'bot',
         accent_color: '#CCFF00',
         linked_user_id: userAshwani,
+        linked_profile: {
+          avatar_url: 'https://lh3.googleusercontent.com/a/example-ashwani',
+          avatar_id: 'bot',
+          accent_color: '#CCFF00',
+        },
       },
     ];
     const kartavyaMapped = mapCloudDataToLedger(
       userKartavya,
       kartavyaFriendsDb,
       dbExpenses
+    );
+    expect(kartavyaMapped.friends[0].avatarUrl).toBe(
+      'https://lh3.googleusercontent.com/a/example-ashwani'
     );
     const kartavyaLedger = computeLedgerSummary(
       kartavyaMapped.friends,

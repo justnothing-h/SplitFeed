@@ -1,11 +1,39 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 
 /**
- * Funky & Minimal geometric SVG avatar logos.
- * Each avatar renders sharp, Swiss-grid vector geometry on a dark obsidian badge.
+ * Avatar renderer supporting:
+ * 1. Real profile photos (Google OAuth default or custom gallery upload via `avatarUrl`)
+ * 2. Automatic fallback to minimal geometric SVG glyph when no photo or image fails
  */
-export function FunkyLogo({ avatarId = 'orb', accentColor = '#CCFF00', size = 44, className = '' }) {
+export function FunkyLogo({
+  avatarId = 'orb',
+  avatarUrl = null,
+  accentColor = '#CCFF00',
+  size = 44,
+  alt = '',
+  className = '',
+}) {
   const s = size;
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+
+  if (avatarUrl && !imgFailed) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={alt}
+        width={s}
+        height={s}
+        referrerPolicy="no-referrer"
+        onError={() => setImgFailed(true)}
+        style={{ width: s, height: s }}
+        className={`shrink-0 rounded-full bg-[#111215] object-cover ${className}`}
+      />
+    );
+  }
 
   const renderGlyph = () => {
     switch (avatarId) {
