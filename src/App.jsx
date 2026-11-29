@@ -675,6 +675,17 @@ export default function App() {
     setSettleTarget({ friend, netPaise });
   };
 
+  const handleQuickSettle = async (friend, netPaise) => {
+    if (!friend || netPaise === 0) return;
+    setDrawerFriendId(null);
+    await handleConfirmSettle({
+      friend,
+      netPaise,
+      settlePaise: Math.abs(netPaise),
+      method: 'cash',
+    });
+  };
+
   const handleSaveUpi = async ({ friendId, upiId, isOwnUpi }) => {
     const clean = (upiId || '').trim();
     if (!clean) return;
@@ -1543,6 +1554,7 @@ export default function App() {
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
+        onQuickSettle={handleQuickSettle}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
           openNewExpense(fid);
