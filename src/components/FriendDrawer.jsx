@@ -18,7 +18,6 @@ export function FriendDrawer({
   friendsMap,
   onClose,
   onSettleUp,
-  onQuickSettle,
   onLogWithFriend,
   onEditExpense,
   onDeleteExpense,
@@ -137,49 +136,37 @@ export function FriendDrawer({
             </p>
           )}
 
-          {/* Action Row: Creditor 1-Tap Cash + UPI / Partial QR + Split */}
+          {/* Action Row: Open Verified Settlement Sheet (UPI/QR or Payee-Only Cash) + Split */}
           <div className="mt-3 flex flex-wrap gap-2">
-            {net > 0 ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    onQuickSettle ? onQuickSettle(friend, net) : onSettleUp(friend, net)
-                  }
-                  className="brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white bg-white px-3 py-2.5 font-mono-num text-xs font-bold uppercase text-[#0A0A0C] transition-all hover:opacity-90"
-                >
+            <button
+              type="button"
+              disabled={net === 0}
+              onClick={() => onSettleUp(friend, net)}
+              className={`brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2.5 font-mono-num text-xs font-bold uppercase transition-all ${
+                net > 0
+                  ? 'border-white bg-white text-[#0A0A0C] hover:opacity-90'
+                  : net < 0
+                    ? 'border-[#A3E635] bg-[#A3E635] text-[#0A0A0C] hover:opacity-90'
+                    : 'cursor-not-allowed border-[#232736] bg-[#171A24] text-slate-500'
+              }`}
+            >
+              {net > 0 ? (
+                <>
                   <Handshake className="h-4 w-4" />
-                  <span>1-Tap Cash (+{formatRupees(net)})</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => onSettleUp(friend, net)}
-                  className="brutal-btn inline-flex items-center gap-1.5 rounded-xl border border-[#A3E635]/40 bg-[#A3E635]/10 px-3 py-2.5 font-mono-num text-xs font-bold text-[#A3E635] hover:bg-[#A3E635]/20"
-                >
-                  <QrCode className="h-3.5 w-3.5" />
-                  <span>UPI / Partial</span>
-                </button>
-              </>
-            ) : net < 0 ? (
-              <button
-                type="button"
-                onClick={() => onSettleUp(friend, net)}
-                className="brutal-btn flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#A3E635] bg-[#A3E635] px-3 py-2.5 font-mono-num text-xs font-bold uppercase text-[#0A0A0C] transition-all hover:opacity-90"
-              >
-                <QrCode className="h-4 w-4" />
-                <span>Pay via UPI / QR (-{formatRupees(Math.abs(net))})</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                disabled
-                className="brutal-btn flex flex-1 cursor-not-allowed items-center justify-center gap-1.5 rounded-xl border border-[#232736] bg-[#171A24] px-3 py-2.5 font-mono-num text-xs font-bold uppercase text-slate-500"
-              >
-                <Handshake className="h-4 w-4" />
-                <span>All Settled (₹0)</span>
-              </button>
-            )}
+                  <span>Settle Up (+{formatRupees(net)})</span>
+                </>
+              ) : net < 0 ? (
+                <>
+                  <QrCode className="h-4 w-4" />
+                  <span>Pay &amp; Settle (-{formatRupees(Math.abs(net))})</span>
+                </>
+              ) : (
+                <>
+                  <Handshake className="h-4 w-4" />
+                  <span>All Settled (₹0)</span>
+                </>
+              )}
+            </button>
 
             <button
               type="button"
@@ -192,7 +179,7 @@ export function FriendDrawer({
           </div>
           {net < 0 && (
             <p className="mt-2 font-mono-num text-[10px] text-zinc-400">
-              Only <strong className="text-zinc-200">{friend.name}</strong> (who paid the split) can confirm Cash. Pay via UPI / QR to settle from your side.
+              Cash ownership belongs solely to <strong className="text-zinc-200">{friend.name}</strong>. Complete payment via UPI / QR to unlock 1-tap settlement.
             </p>
           )}
         </div>

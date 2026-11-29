@@ -266,7 +266,8 @@ export function canSettleCash(netPaise) {
 
 /**
  * Settlement verification & authorization gate:
- * - Cash settlements require netPaise > 0 (creditor who paid the split only).
+ * - Cash settlement ownership belongs solely to the person being paid (`netPaise > 0`),
+ *   and still requires explicit confirmation that cash payment is completely done.
  * - UPI / QR settlements are blocked until valid VPA exists AND payment status
  *   is explicitly confirmed as successful (`upiConfirmed === true`).
  */
@@ -276,6 +277,7 @@ export function evaluateSettlementGate({
   settlePaise,
   upiId,
   upiConfirmed,
+  cashConfirmed,
 }) {
   const absNet = Math.abs(netPaise || 0);
   if (absNet <= 0 || !settlePaise || settlePaise <= 0 || settlePaise > absNet) {
@@ -289,7 +291,13 @@ export function evaluateSettlementGate({
     if (!canSettleCash(netPaise)) {
       return {
         allowed: false,
-        reason: 'Cash settlements can only be confirmed by the person who paid the split.',
+        reason: 'Ownership of a cash payment belongs solely to the person being paid.',
+      };
+    }
+    if (!cashConfirmed) {
+      return {
+        allowed: false,
+        reason: 'One-tap settlement is blocked until cash receipt is confirmed as completely done.',
       };
     }
     return { allowed: true, reason: '' };
@@ -305,7 +313,7 @@ export function evaluateSettlementGate({
     if (!upiConfirmed) {
       return {
         allowed: false,
-        reason: 'Settlement is blocked until UPI / QR payment status is confirmed successful.',
+        reason: 'One-tap settlement is blocked until UPI / QR payment status is confirmed successful.',
       };
     }
     return { allowed: true, reason: '' };

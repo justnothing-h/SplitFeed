@@ -29,7 +29,7 @@ import {
   formatRupees,
   analyzeExpenseForYou,
 } from './engine/ledger.js';
-import { canSettleCash, evaluateSettlementGate } from './engine/analytics.js';
+import { evaluateSettlementGate } from './engine/analytics.js';
 import { isSupabaseConfigured, supabase } from './lib/supabaseClient.js';
 import {
   fetchMyProfile,
@@ -676,25 +676,6 @@ export default function App() {
     setSettleTarget({ friend, netPaise });
   };
 
-  const handleQuickSettle = async (friend, netPaise) => {
-    if (!friend || netPaise === 0) return;
-    if (!canSettleCash(netPaise)) {
-      showToast(
-        '🔒 CASH LOCKED',
-        `Only ${friend.name} (who paid the split) can confirm Cash. Opening UPI / QR instead.`
-      );
-      handleSettleUp(friend, netPaise);
-      return;
-    }
-    setDrawerFriendId(null);
-    await handleConfirmSettle({
-      friend,
-      netPaise,
-      settlePaise: Math.abs(netPaise),
-      method: 'cash',
-    });
-  };
-
   const handleSaveUpi = async ({ friendId, upiId, isOwnUpi }) => {
     const clean = (upiId || '').trim();
     if (!clean) return;
@@ -734,6 +715,7 @@ export default function App() {
     method,
     upiId = '',
     upiConfirmed = false,
+    cashConfirmed = false,
     upiRef = '',
   }) => {
     if (!friend || settlePaise <= 0) return;
@@ -743,6 +725,7 @@ export default function App() {
       settlePaise,
       upiId,
       upiConfirmed,
+      cashConfirmed,
     });
     if (!gate.allowed) {
       showToast('🔒 SETTLEMENT BLOCKED', gate.reason);
@@ -1583,7 +1566,6 @@ export default function App() {
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
-        onQuickSettle={handleQuickSettle}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
           openNewExpense(fid);

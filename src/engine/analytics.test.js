@@ -130,21 +130,33 @@ describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
     expect(canSettleCash(-10000)).toBe(false);
     expect(canSettleCash(0)).toBe(false);
 
-    // Cash blocked when you owe friend (friend paid the split)
+    // Cash blocked when you owe friend (ownership belongs to payee only)
     expect(
       evaluateSettlementGate({
         method: 'cash',
         netPaise: -5000,
         settlePaise: 5000,
+        cashConfirmed: true,
       }).allowed
     ).toBe(false);
 
-    // Cash allowed when friend owes you (you paid the split)
+    // Cash blocked even for payee until payment is confirmed completely done
     expect(
       evaluateSettlementGate({
         method: 'cash',
         netPaise: 5000,
         settlePaise: 5000,
+        cashConfirmed: false,
+      }).allowed
+    ).toBe(false);
+
+    // Cash allowed when friend owes you AND cash receipt confirmed completely done
+    expect(
+      evaluateSettlementGate({
+        method: 'cash',
+        netPaise: 5000,
+        settlePaise: 5000,
+        cashConfirmed: true,
       }).allowed
     ).toBe(true);
 

@@ -71,6 +71,7 @@ export function SettleUpModal({
   const [copiedLink, setCopiedLink] = useState(false);
   const [upiInitiated, setUpiInitiated] = useState(false);
   const [upiConfirmed, setUpiConfirmed] = useState(false);
+  const [cashConfirmed, setCashConfirmed] = useState(false);
   const [upiRef, setUpiRef] = useState('');
   const [upiSavedFlash, setUpiSavedFlash] = useState(false);
 
@@ -85,13 +86,15 @@ export function SettleUpModal({
     setCopiedLink(false);
     setUpiInitiated(false);
     setUpiConfirmed(false);
+    setCashConfirmed(false);
     setUpiRef('');
     setUpiSavedFlash(false);
   }, [isOpen, friend, user?.upiId, absNetPaise, youOweFriend]);
 
-  // Reset UPI confirmation whenever amount, UPI ID, or method changes so unverified values cannot pass
+  // Reset payment-done confirmation whenever amount, UPI ID, or method changes
   useEffect(() => {
     setUpiConfirmed(false);
+    setCashConfirmed(false);
   }, [amountInput, upiId, method]);
 
   const settlePaise = rupeesToPaise(amountInput);
@@ -105,6 +108,7 @@ export function SettleUpModal({
     settlePaise,
     upiId,
     upiConfirmed,
+    cashConfirmed,
   });
 
   const upiLink =
@@ -198,6 +202,7 @@ export function SettleUpModal({
       method,
       upiId: upiId.trim(),
       upiConfirmed: method === 'upi' ? upiConfirmed : false,
+      cashConfirmed: method === 'cash' ? cashConfirmed : false,
       upiRef: upiRef.trim(),
     });
   };
@@ -334,10 +339,47 @@ export function SettleUpModal({
             </div>
             {!cashAllowed && (
               <p className="px-1 font-mono-num text-[10px] text-zinc-400">
-                Cash settlement is locked because <strong className="text-zinc-200">{friend.name}</strong> paid the split money. Settle via verified UPI / QR below.
+                Cash ownership belongs solely to <strong className="text-zinc-200">{friend.name}</strong> (the person you are paying). Complete UPI / QR payment below to unlock 1-tap settlement.
               </p>
             )}
           </div>
+
+          {/* Payee Cash Receipt Confirmation (only unlocked when netPaise > 0) */}
+          {method === 'cash' && cashAllowed && (
+            <div
+              className={`rounded-2xl border p-3.5 transition-colors ${
+                cashConfirmed
+                  ? 'border-[#A3E635]/50 bg-[#A3E635]/10'
+                  : 'border-[#EF4444]/30 bg-[#141518]'
+              }`}
+            >
+              <span
+                className={`flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase ${
+                  cashConfirmed ? 'text-[#A3E635]' : 'text-zinc-300'
+                }`}
+              >
+                {cashConfirmed ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#A3E635]" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 text-[#EF4444]" />
+                )}
+                {cashConfirmed
+                  ? 'CASH PAYMENT COMPLETELY RECEIVED'
+                  : 'SETTLEMENT BLOCKED UNTIL CASH IS RECEIVED'}
+              </span>
+              <label className="mt-2.5 flex cursor-pointer items-center gap-2 rounded-xl border border-white/[0.08] bg-[#0A0A0C] px-3 py-2.5 text-xs text-zinc-200 hover:border-white/20">
+                <input
+                  type="checkbox"
+                  checked={cashConfirmed}
+                  onChange={(e) => setCashConfirmed(e.target.checked)}
+                  className="h-4 w-4 accent-[#A3E635]"
+                />
+                <span>
+                  I confirm cash payment of {formatRupees(settlePaise)} from {friend.name} is completely done
+                </span>
+              </label>
+            </div>
+          )}
 
           {/* Real UPI Linking + Live QR Code + Explicit Payment Confirmation Gate */}
           {method === 'upi' && (
@@ -527,11 +569,9 @@ export function SettleUpModal({
           >
             {gate.allowed ? <Handshake className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             <span>
-              {!gate.allowed && method === 'upi'
-                ? 'Blocked • Confirm UPI / QR First'
-                : method === 'cash'
-                  ? `Confirm Cash Received (${formatRupees(settlePaise)})`
-                  : `Record Confirmed Settlement (${formatRupees(settlePaise)})`}
+              {!gate.allowed
+                ? '1-Tap Settle Locked • Complete Payment First'
+                : `1-Tap Settle (${formatRupees(settlePaise)})`}
             </span>
           </button>
         </form>
