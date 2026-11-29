@@ -5,6 +5,16 @@
   "assets": {
     "not_found_handling": "single-page-application"
   },
+  "routes": [
+    {
+      "pattern": "outlays.in",
+      "custom_domain": true
+    },
+    {
+      "pattern": "www.outlays.in",
+      "custom_domain": true
+    }
+  ],
   "previews": {},
   "observability": {
     "enabled": true,
