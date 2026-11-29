@@ -1,0 +1,324 @@
+import { supabase } from './supabaseClient.js';
+
+/**
+ * Pure mapper converting Supabase rows (friends, expenses + expense_splits + expense_audit_logs)
+ * into the exact shape consumed by SplitFeed's Integer Paise Engine (src/engine/ledger.js).
+ */
+export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
+  const friendByLinkedUserId = new Map();
+  const friendIdsSet = new Set();
+
+  const friends = (dbFriends || []).map((f) => {
+    friendIdsSet.add(f.id);
+    if (f.linked_user_id) {
+      friendByLinkedUserId.set(f.linked_user_id, f.id);
+    }
+    return {
+      id: f.id,
+      name: f.name,
+      handle: f.contact_value || '',
+      avatarId: f.avatar_id || 'orb',
+      accentColor: f.accent_color || '#00F0FF',
+      linkedUserId: f.linked_user_id || null,
+      isShadow: !f.linked_user_id,
+    };
+  });
+
+  const resolveMemberId = (userId, friendId) => {
+    if (userId && userId === currentUserId) return 'you';
+    if (userId && friendByLinkedUserId.has(userId)) {
+      return friendByLinkedUserId.get(userId);
+    }
+    if (friendId && friendIdsSet.has(friendId)) {
+      return friendId;
+    }
+    return friendId || userId || 'unknown';
+  };
+
+  const expenses = (dbExpenses || []).map((row) => {
+    const paidBy = resolveMemberId(row.paid_by_user_id, row.paid_by_friend_id);
+    const recipientId =
+      row.expense_type === 'settlement'
+        ? resolveMemberId(row.recipient_user_id, row.recipient_friend_id)
+        : undefined;
+
+    const splits = (row.expense_splits || []).map((s) => ({
+      memberId: resolveMemberId(s.user_id, s.friend_id),
+      amountPaise: s.amount_paise,
+    }));
+
+    const auditLogs = [...(row.expense_audit_logs || [])]
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime())
+      .map((log) => ({
+        id: log.id,
+        action: log.action,
+        actorName: log.actor_name,
+        summaryText: log.summary_text,
+        oldTotalPaise: log.old_total_paise,
+        newTotalPaise: log.new_total_paise,
+        createdAt: log.created_at ? new Date(log.created_at).getTime() : Date.now(),
+      }));
+
+    return {
+      id: row.id,
+      title: row.title,
+      category: row.category,
+      type: row.expense_type,
+      date: row.expense_date,
+      time: row.expense_time,
+      createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+      paidBy,
+      recipientId,
+      totalPaise: row.total_paise,
+      splitMode: row.split_mode || 'equal',
+      splits,
+      auditLogs,
+      createdBy: row.created_by,
+    };
+  });
+
+  return { friends, expenses };
+}
+
+export function mapCloudNotification(row) {
+  return {
+    id: row.id,
+    actorName: row.actor_name,
+    expenseId: row.expense_id,
+    action: row.action,
+    title: row.title,
+    message: row.message,
+    amountPaise: row.amount_paise || 0,
+    isRead: Boolean(row.is_read),
+    createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+  };
+}
+
+/**
+ * Check if a Supabase error indicates tables or RPCs haven't been created yet.
+ */
+export function isSchemaMissingError(error) {
+  if (!error) return false;
+  const msg = String(error.message || error.details || '').toLowerCase();
+  return (
+    error.code === '42P01' ||
+    error.code === 'PGRST205' ||
+    error.code === 'PGRST202' ||
+    error.code === 'PGRST200' ||
+    msg.includes('does not exist') ||
+    msg.includes('could not find the table') ||
+    msg.includes('could not find the function') ||
+    msg.includes('could not find a relationship')
+  );
+}
+
+export async function fetchMyProfile(userId) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('*')
+    .eq('id', userId)
+    .maybeSingle();
+  if (error) throw error;
+  return data;
+}
+
+export async function completeOnboardingProfile(userId, fields) {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { data: updated, error: updateErr } = await supabase
+    .from('profiles')
+    .upsert({
+      id: userId,
+      display_name: fields.displayName.trim(),
+      handle:
+        fields.handle.trim() ||
+        `@${fields.displayName.trim().toLowerCase().replace(/\s+/g, '')}`,
+      phone: fields.phone?.trim() || null,
+      email: fields.email?.trim() || null,
+      avatar_id: fields.avatarId,
+      accent_color: fields.accentColor,
+      onboarded: true,
+    })
+    .select('*')
+    .single();
+
+  if (updateErr) throw updateErr;
+
+  let claimedCount = 0;
+  const { data: claimRes, error: claimErr } = await supabase.rpc('claim_shadow_profiles');
+  if (!claimErr && typeof claimRes === 'number') {
+    claimedCount = claimRes;
+  }
+
+  return { profile: updated, claimedCount };
+}
+
+export async function claimShadowProfiles() {
+  if (!supabase) return 0;
+  const { data, error } = await supabase.rpc('claim_shadow_profiles');
+  if (error) {
+    if (isSchemaMissingError(error)) throw error;
+    return 0;
+  }
+  return typeof data === 'number' ? data : 0;
+}
+
+/**
+ * Fetch user's friends & shared expenses (including Phase 3 audit logs when available).
+ */
+export async function fetchCloudLedger(currentUserId) {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const friendsPromise = supabase
+    .from('friends')
+    .select('*')
+    .eq('owner_id', currentUserId)
+    .order('created_at', { ascending: true });
+
+  const expensesWithAuditPromise = supabase
+    .from('expenses')
+    .select('*, expense_splits(*), expense_audit_logs(*)')
+    .order('expense_date', { ascending: false })
+    .order('created_at', { ascending: false });
+
+  const [friendsRes, expensesRes] = await Promise.all([
+    friendsPromise,
+    expensesWithAuditPromise,
+  ]);
+
+  if (friendsRes.error) throw friendsRes.error;
+
+  // Graceful fallback if Phase 2 tables exist but Phase 3 migration hasn't run yet
+  if (expensesRes.error && isSchemaMissingError(expensesRes.error)) {
+    const fallbackRes = await supabase
+      .from('expenses')
+      .select('*, expense_splits(*)')
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false });
+
+    if (fallbackRes.error) throw fallbackRes.error;
+    return {
+      ...mapCloudDataToLedger(currentUserId, friendsRes.data, fallbackRes.data),
+      needsPhase3Migration: true,
+    };
+  }
+
+  if (expensesRes.error) throw expensesRes.error;
+
+  return {
+    ...mapCloudDataToLedger(currentUserId, friendsRes.data, expensesRes.data),
+    needsPhase3Migration: false,
+  };
+}
+
+export async function fetchCloudNotifications(currentUserId) {
+  if (!supabase || !currentUserId) return [];
+  const { data, error } = await supabase
+    .from('expense_notifications')
+    .select('*')
+    .eq('recipient_user_id', currentUserId)
+    .order('created_at', { ascending: false })
+    .limit(40);
+
+  if (error) {
+    if (isSchemaMissingError(error)) return [];
+    throw error;
+  }
+  return (data || []).map(mapCloudNotification);
+}
+
+export async function markCloudNotificationRead(notificationId) {
+  if (!supabase || !notificationId) return;
+  await supabase
+    .from('expense_notifications')
+    .update({ is_read: true })
+    .eq('id', notificationId);
+}
+
+export async function markAllCloudNotificationsRead(currentUserId) {
+  if (!supabase || !currentUserId) return;
+  await supabase
+    .from('expense_notifications')
+    .update({ is_read: true })
+    .eq('recipient_user_id', currentUserId)
+    .eq('is_read', false);
+}
+
+export async function addCloudFriend(currentUserId, friendInput) {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const { data, error } = await supabase
+    .from('friends')
+    .insert({
+      owner_id: currentUserId,
+      name: friendInput.name.trim(),
+      contact_value: friendInput.handle.trim(),
+      avatar_id: friendInput.avatarId,
+      accent_color: friendInput.accentColor,
+    })
+    .select('*')
+    .single();
+
+  if (error) throw error;
+  return {
+    id: data.id,
+    name: data.name,
+    handle: data.contact_value,
+    avatarId: data.avatar_id,
+    accentColor: data.accent_color,
+    linkedUserId: data.linked_user_id || null,
+    isShadow: !data.linked_user_id,
+  };
+}
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function saveCloudExpense(expense) {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const isEdit = Boolean(expense.id && UUID_REGEX.test(expense.id));
+  const paidByIsYou = expense.paidBy === 'you';
+  const recipientIsYou =
+    expense.type === 'settlement' ? expense.recipientId === 'you' : null;
+
+  const rpcPayload = {
+    p_title: expense.title,
+    p_category: expense.category,
+    p_expense_type: expense.type,
+    p_expense_date: expense.date,
+    p_expense_time: expense.time || '12:00 PM',
+    p_total_paise: expense.totalPaise,
+    p_split_mode: expense.splitMode || 'equal',
+    p_paid_by_is_you: paidByIsYou,
+    p_paid_by_friend_id: paidByIsYou ? null : expense.paidBy,
+    p_recipient_is_you: recipientIsYou,
+    p_recipient_friend_id:
+      expense.type === 'settlement' && !recipientIsYou ? expense.recipientId : null,
+    p_splits: (expense.splits || []).map((s) => ({
+      is_you: s.memberId === 'you',
+      friend_id: s.memberId === 'you' ? null : s.memberId,
+      amount_paise: s.amountPaise,
+    })),
+    p_expense_id: isEdit ? expense.id : null,
+  };
+
+  const { data, error } = await supabase.rpc('create_expense_with_splits', rpcPayload);
+  if (error) throw error;
+  return data;
+}
+
+export async function deleteCloudExpense(expenseId) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { error: rpcErr } = await supabase.rpc('delete_expense_with_audit', {
+    p_expense_id: expenseId,
+  });
+  if (!rpcErr) return;
+
+  if (isSchemaMissingError(rpcErr)) {
+    const { error } = await supabase.from('expenses').delete().eq('id', expenseId);
+    if (error) throw error;
+    return;
+  }
+  throw rpcErr;
+}

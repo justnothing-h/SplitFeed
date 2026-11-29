@@ -1,0 +1,146 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --canvas: #0A0A0C;
+    --surface: #141518;
+    --surface-elevated: #1A1B20;
+    --border-hairline: rgba(255, 255, 255, 0.07);
+    --text-primary: #F5F5F7;
+    --text-muted: #8A8B93;
+    --accent-red: #EF4444;
+    --accent-gold: #FACC15;
+    --accent-lime: #A3E635;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    background-color: #0A0A0C;
+    color: #F5F5F7;
+    font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+}
+
+.font-display {
+  font-family: 'Space Grotesk', system-ui, sans-serif;
+}
+
+.font-syne {
+  font-family: 'Syne', 'Space Grotesk', sans-serif;
+}
+
+.font-mono-num {
+  font-family: 'JetBrains Mono', 'Space Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.font-pixel {
+  font-family: 'Silkscreen', 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimal monochrome dark card matching Screenshot 1 */
+.brutal-card {
+  background-color: #141518;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.brutal-card-hover {
+  transition: background-color 150ms ease, border-color 150ms ease, transform 120ms ease;
+}
+
+.brutal-card-hover:hover {
+  background-color: #18191D;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+.brutal-btn:active {
+  transform: scale(0.98);
+}
+
+/* Ambient dark glass cards matching Screenshot 2 */
+.ambient-card-neutral {
+  background: radial-gradient(circle at 85% 15%, rgba(255, 255, 255, 0.06), transparent 60%), #131417;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ambient-card-lime {
+  background: radial-gradient(circle at 80% 85%, rgba(163, 230, 53, 0.14), transparent 65%), #131417;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.ambient-card-red {
+  background: radial-gradient(circle at 80% 85%, rgba(239, 68, 68, 0.15), transparent 65%), #131417;
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+/* Dotted receipt leader line (Screenshot 1 Card 3) */
+.receipt-leader {
+  flex: 1 1 auto;
+  border-bottom: 1.5px dashed rgba(255, 255, 255, 0.18);
+  margin: 0 8px;
+  position: relative;
+  top: -3px;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@keyframes toast-pop {
+  0% {
+    opacity: 0;
+    transform: translateY(-12px) scale(0.97);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-pop {
+  animation: toast-pop 200ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes sheet-up {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-sheet-up {
+  animation: sheet-up 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes live-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.45);
+    border-color: rgba(255, 255, 255, 0.45);
+  }
+  50% {
+    box-shadow: 0 0 14px 2px rgba(250, 204, 21, 0.25);
+    border-color: rgba(250, 204, 21, 0.5);
+  }
+  100% {
+    box-shadow: none;
+    border-color: rgba(255, 255, 255, 0.07);
+  }
+}
+
+.animate-live-pulse {
+  animation: live-pulse 1.6s ease-out 2;
+}

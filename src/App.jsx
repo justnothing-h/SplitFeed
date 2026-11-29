@@ -1,0 +1,1266 @@
+import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import {
+  Search,
+  RotateCcw,
+  Plus,
+  Home,
+  Users,
+  X,
+  ArrowRight,
+  LogOut,
+  Cloud,
+  HardDrive,
+  Bell,
+  Radio,
+} from 'lucide-react';
+import {
+  INITIAL_USER,
+  createDemoFriends,
+  createDemoExpenses,
+  createDemoNotifications,
+  getLocalTodayISO,
+} from './data/demoData.js';
+import {
+  computeLedgerSummary,
+  groupExpensesByDate,
+  formatDateShort,
+  formatRupees,
+  analyzeExpenseForYou,
+} from './engine/ledger.js';
+import { isSupabaseConfigured, supabase } from './lib/supabaseClient.js';
+import {
+  fetchMyProfile,
+  completeOnboardingProfile,
+  claimShadowProfiles,
+  fetchCloudLedger,
+  fetchCloudNotifications,
+  markCloudNotificationRead,
+  markAllCloudNotificationsRead,
+  mapCloudNotification,
+  addCloudFriend,
+  saveCloudExpense,
+  deleteCloudExpense,
+  isSchemaMissingError,
+} from './lib/cloudAdapter.js';
+import {
+  subscribeToSplitFeedRealtime,
+  getBrowserNotificationPermission,
+  requestBrowserNotificationPermission,
+  dispatchBrowserNotification,
+} from './lib/realtimeSync.js';
+import { StoriesBar } from './components/StoriesBar.jsx';
+import { FeedCard } from './components/FeedCard.jsx';
+import { ExpenseModal } from './components/ExpenseModal.jsx';
+import { FriendDrawer } from './components/FriendDrawer.jsx';
+import { AddFriendModal } from './components/AddFriendModal.jsx';
+import { NotificationToast } from './components/NotificationToast.jsx';
+import { NotificationCenterModal } from './components/NotificationCenterModal.jsx';
+import { DiagnosticsPanel } from './components/DiagnosticsPanel.jsx';
+import { FunkyLogo } from './components/FunkyLogo.jsx';
+import { AuthScreen } from './components/AuthScreen.jsx';
+import { OnboardingModal } from './components/OnboardingModal.jsx';
+import { SqlSetupModal } from './components/SqlSetupModal.jsx';
+
+const STORAGE_KEYS = {
+  FRIENDS: 'splitfeed_phase1_friends_v1',
+  EXPENSES: 'splitfeed_phase1_expenses_v1',
+  NOTIFICATIONS: 'splitfeed_phase3_notifications_v1',
+  MODE: 'splitfeed_data_mode_v2',
+};
+
+function loadFromStorage(key, fallbackFactory) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallbackFactory();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed;
+    return fallbackFactory();
+  } catch {
+    return fallbackFactory();
+  }
+}
+
+export default function App() {
+  // Mode: 'cloud' (Supabase) or 'local' (Offline Demo/Mock Fallback)
+  const [dataMode, setDataMode] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    const urlMode = params.get('mode');
+    if (urlMode === 'local') return 'local';
+    if (urlMode === 'cloud' && isSupabaseConfigured) return 'cloud';
+    if (
+      isSupabaseConfigured &&
+      (params.has('code') || window.location.hash.includes('access_token='))
+    ) {
+      return 'cloud';
+    }
+    if (!isSupabaseConfigured) return 'local';
+    const saved = localStorage.getItem(STORAGE_KEYS.MODE);
+    return saved === 'local' ? 'local' : 'cloud';
+  });
+
+  // Supabase Auth & Profile State
+  const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
+  const [session, setSession] = useState(null);
+  const [cloudProfile, setCloudProfile] = useState(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [sqlSetupOpen, setSqlSetupOpen] = useState(false);
+  const [sqlInitialTab, setSqlInitialTab] = useState('phase2');
+  const [needsPhase3Migration, setNeedsPhase3Migration] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+
+  // Local Mode State
+  const [localFriends, setLocalFriends] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.FRIENDS, createDemoFriends)
+  );
+  const [localExpenses, setLocalExpenses] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.EXPENSES, createDemoExpenses)
+  );
+  const [localNotifications, setLocalNotifications] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, createDemoNotifications)
+  );
+
+  // Cloud Mode State
+  const [cloudFriends, setCloudFriends] = useState([]);
+  const [cloudExpenses, setCloudExpenses] = useState([]);
+  const [cloudNotifications, setCloudNotifications] = useState([]);
+
+  // Phase 3 Pulse & Notification Center State
+  const [pulsingExpenseIds, setPulsingExpenseIds] = useState([]);
+  const [pulsingFriendIds, setPulsingFriendIds] = useState([]);
+  const [notifModalOpen, setNotifModalOpen] = useState(false);
+  const [browserPermission, setBrowserPermission] = useState(() =>
+    getBrowserNotificationPermission()
+  );
+
+  // Navigation & filter state
+  const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'friends'
+  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'SOLO' | 'SPLIT' | 'SETTLEMENTS'
+  const [searchQuery, setSearchQuery] = useState('');
+  const [drawerFriendId, setDrawerFriendId] = useState(null);
+
+  // Modals & notifications
+  const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState(null);
+  const [defaultModalFriendId, setDefaultModalFriendId] = useState(null);
+  const [addFriendOpen, setAddFriendOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const pulseTimersRef = useRef([]);
+
+  const triggerPulse = useCallback((expenseId, friendIds = []) => {
+    if (expenseId) {
+      setPulsingExpenseIds((prev) =>
+        prev.includes(expenseId) ? prev : [...prev, expenseId]
+      );
+    }
+    if (friendIds.length > 0) {
+      setPulsingFriendIds((prev) => [...new Set([...prev, ...friendIds])]);
+    }
+    const timer = setTimeout(() => {
+      if (expenseId) {
+        setPulsingExpenseIds((prev) => prev.filter((id) => id !== expenseId));
+      }
+      if (friendIds.length > 0) {
+        setPulsingFriendIds((prev) => prev.filter((id) => !friendIds.includes(id)));
+      }
+    }, 3600);
+    pulseTimersRef.current.push(timer);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      pulseTimersRef.current.forEach((t) => clearTimeout(t));
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.MODE, dataMode);
+    } catch {
+      // Ignore
+    }
+  }, [dataMode]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.FRIENDS, JSON.stringify(localFriends));
+    } catch {
+      // Ignore
+    }
+  }, [localFriends]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(localExpenses));
+    } catch {
+      // Ignore
+    }
+  }, [localExpenses]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.NOTIFICATIONS,
+        JSON.stringify(localNotifications)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [localNotifications]);
+
+  const showToast = useCallback((header, message) => {
+    setToast({ id: Date.now(), header, message });
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  // Listen to Supabase Auth session changes
+  useEffect(() => {
+    if (!supabase) {
+      setAuthLoading(false);
+      return;
+    }
+
+    let mounted = true;
+    supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      setSession(data.session || null);
+      setAuthLoading(false);
+    });
+
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession || null);
+      if (!nextSession) {
+        setCloudProfile(null);
+        setCloudFriends([]);
+        setCloudExpenses([]);
+        setCloudNotifications([]);
+        setRealtimeConnected(false);
+      }
+    });
+
+    return () => {
+      mounted = false;
+      listener?.subscription?.unsubscribe();
+    };
+  }, []);
+
+  // Load profile + claim shadow profiles + fetch cloud ledger & notifications
+  const syncCloudState = useCallback(
+    async (activeSession) => {
+      if (!activeSession?.user?.id || !supabase) return;
+      setCloudSyncing(true);
+      try {
+        const profile = await fetchMyProfile(activeSession.user.id);
+        setCloudProfile(profile);
+
+        if (profile?.onboarded) {
+          const claimed = await claimShadowProfiles();
+          if (claimed > 0) {
+            showToast(
+              '🔗 SHADOW LEDGER LINKED',
+              `Automatically linked ${claimed} friend ledger${claimed > 1 ? 's' : ''} to your account!`
+            );
+          }
+          const [ledger, notifs] = await Promise.all([
+            fetchCloudLedger(activeSession.user.id),
+            fetchCloudNotifications(activeSession.user.id),
+          ]);
+          setCloudFriends(ledger.friends);
+          setCloudExpenses(ledger.expenses);
+          setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
+          setCloudNotifications(notifs);
+        }
+        setSqlSetupOpen(false);
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          setSqlInitialTab('phase2');
+          setSqlSetupOpen(true);
+        } else {
+          showToast('⚠️ SYNC ERROR', err.message || 'Could not sync with Supabase.');
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [showToast]
+  );
+
+  useEffect(() => {
+    if (dataMode === 'cloud' && session?.user?.id) {
+      syncCloudState(session);
+    }
+  }, [dataMode, session, syncCloudState]);
+
+  const isCloudActive = dataMode === 'cloud' && isSupabaseConfigured && Boolean(session);
+
+  // Phase 3: Wire Supabase Realtime Subscriptions
+  useEffect(() => {
+    if (!isCloudActive || !session?.user?.id || !cloudProfile?.onboarded) {
+      setRealtimeConnected(false);
+      return;
+    }
+
+    setRealtimeConnected(true);
+    const unsubscribe = subscribeToSplitFeedRealtime(session.user.id, {
+      onLedgerChange: async (evt) => {
+        try {
+          const ledger = await fetchCloudLedger(session.user.id);
+          setCloudFriends(ledger.friends);
+          setCloudExpenses(ledger.expenses);
+          setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
+
+          const targetExp = ledger.expenses.find((e) => e.id === evt.expenseId);
+          const affectedFriendIds = targetExp
+            ? (targetExp.splits || [])
+                .map((s) => s.memberId)
+                .filter((id) => id !== 'you')
+            : [];
+          if (evt.friendId) affectedFriendIds.push(evt.friendId);
+
+          triggerPulse(evt.expenseId, affectedFriendIds);
+
+          if (evt.isRemote && evt.table === 'expenses') {
+            showToast(
+              '⚡ LIVE REALTIME SYNC',
+              targetExp
+                ? `Updated "${targetExp.title}" (${formatRupees(targetExp.totalPaise)}) live!`
+                : 'Ledger synced live from a friend.'
+            );
+          }
+        } catch {
+          // Ignore transient refresh issues during rapid multi-row writes
+        }
+      },
+      onNewNotification: (rawRow) => {
+        const mapped = mapCloudNotification(rawRow);
+        setCloudNotifications((prev) =>
+          prev.some((n) => n.id === mapped.id) ? prev : [mapped, ...prev]
+        );
+        showToast(mapped.title, mapped.message);
+        dispatchBrowserNotification(mapped.title, mapped.message);
+      },
+    });
+
+    return () => {
+      unsubscribe();
+      setRealtimeConnected(false);
+    };
+  }, [isCloudActive, session?.user?.id, cloudProfile?.onboarded, triggerPulse, showToast]);
+
+  const user = useMemo(() => {
+    if (isCloudActive && cloudProfile) {
+      return {
+        id: 'you',
+        name: cloudProfile.display_name || 'You',
+        handle: cloudProfile.handle || '@user',
+        avatarId: cloudProfile.avatar_id || 'prism',
+        accentColor: cloudProfile.accent_color || '#CCFF00',
+      };
+    }
+    return INITIAL_USER;
+  }, [isCloudActive, cloudProfile]);
+
+  const friends = isCloudActive ? cloudFriends : localFriends;
+  const expenses = isCloudActive ? cloudExpenses : localExpenses;
+  const notifications = isCloudActive ? cloudNotifications : localNotifications;
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.isRead).length,
+    [notifications]
+  );
+
+  const friendsMap = useMemo(() => {
+    const map = {};
+    for (const f of friends) map[f.id] = f;
+    return map;
+  }, [friends]);
+
+  // Core ledger calculation (Integer Paise Engine)
+  const ledgerSummary = useMemo(
+    () => computeLedgerSummary(friends, expenses),
+    [friends, expenses]
+  );
+
+  const filteredExpenses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return expenses.filter((exp) => {
+      const analysis = analyzeExpenseForYou(exp);
+      if (filterType === 'SOLO' && analysis.kind !== 'solo') return false;
+      if (filterType === 'SPLIT' && analysis.kind !== 'split') return false;
+      if (filterType === 'SETTLEMENTS' && exp.type !== 'settlement') return false;
+
+      if (!q) return true;
+      const titleMatch = (exp.title || '').toLowerCase().includes(q);
+      const catMatch = (exp.category || '').toLowerCase().includes(q);
+      const payerName =
+        exp.paidBy === 'you' ? 'you' : (friendsMap[exp.paidBy]?.name || '').toLowerCase();
+      const splitFriendMatch = (exp.splits || []).some((s) =>
+        (friendsMap[s.memberId]?.name || '').toLowerCase().includes(q)
+      );
+      return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
+    });
+  }, [expenses, filterType, searchQuery, friendsMap]);
+
+  const groupedFeed = useMemo(
+    () => groupExpensesByDate(filteredExpenses),
+    [filteredExpenses]
+  );
+
+  const activeDrawerFriend = drawerFriendId ? friendsMap[drawerFriendId] : null;
+  const activeDrawerExpenses = useMemo(() => {
+    if (!drawerFriendId) return [];
+    return [...expenses]
+      .filter((exp) => {
+        if (exp.type === 'settlement') {
+          return exp.paidBy === drawerFriendId || exp.recipientId === drawerFriendId;
+        }
+        if (exp.paidBy === drawerFriendId) return true;
+        return (exp.splits || []).some((s) => s.memberId === drawerFriendId);
+      })
+      .sort((a, b) => {
+        if (b.date !== a.date) return b.date.localeCompare(a.date);
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+  }, [drawerFriendId, expenses]);
+
+  // Handlers
+  const handleSaveExpense = async (savedExpense) => {
+    const existing = expenses.find((e) => e.id === savedExpense.id);
+    const isEdit = Boolean(existing);
+    const taggedFriendIds = (savedExpense.splits || [])
+      .map((s) => s.memberId)
+      .filter((id) => id !== 'you');
+
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        const rpcRes = await saveCloudExpense(savedExpense);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+        setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
+        triggerPulse(rpcRes?.expense_id || savedExpense.id, taggedFriendIds);
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          setSqlInitialTab('phase3');
+          setSqlSetupOpen(true);
+        } else {
+          showToast('⚠️ CLOUD SAVE FAILED', err.message || 'Could not save expense.');
+        }
+        setCloudSyncing(false);
+        return;
+      } finally {
+        setCloudSyncing(false);
+      }
+    } else {
+      // Local Mode: append immutable activity audit log + Notification Center entry
+      const nowTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+
+      const prevAuditLogs = existing?.auditLogs || [];
+      let nextAuditLogs = prevAuditLogs;
+
+      if (savedExpense.type !== 'solo') {
+        const auditEntry = isEdit
+          ? {
+              id: `aud-${Date.now()}`,
+              action: 'edited',
+              actorName: user.name,
+              summaryText: `Edited by ${user.name} from ${formatRupees(
+                existing.totalPaise
+              )} to ${formatRupees(savedExpense.totalPaise)} at ${nowTime}`,
+              oldTotalPaise: existing.totalPaise,
+              newTotalPaise: savedExpense.totalPaise,
+              createdAt: Date.now(),
+            }
+          : {
+              id: `aud-${Date.now()}`,
+              action: 'created',
+              actorName: user.name,
+              summaryText: `Created by ${user.name} (${formatRupees(
+                savedExpense.totalPaise
+              )}) at ${savedExpense.time || nowTime}`,
+              newTotalPaise: savedExpense.totalPaise,
+              createdAt: Date.now(),
+            };
+        nextAuditLogs = [...prevAuditLogs, auditEntry];
+
+        setLocalNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            actorName: user.name,
+            expenseId: savedExpense.id,
+            action: isEdit ? 'edited' : 'created',
+            title: isEdit ? '✏️ Split Edited' : '⚡ New Split Added',
+            message: auditEntry.summaryText + ` — "${savedExpense.title}"`,
+            amountPaise: savedExpense.totalPaise,
+            isRead: false,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ]);
+      }
+
+      const enrichedExpense = { ...savedExpense, auditLogs: nextAuditLogs };
+
+      if (isEdit) {
+        setLocalExpenses((prev) =>
+          prev.map((e) => (e.id === savedExpense.id ? enrichedExpense : e))
+        );
+      } else {
+        setLocalExpenses((prev) => [enrichedExpense, ...prev]);
+      }
+      triggerPulse(savedExpense.id, taggedFriendIds);
+    }
+
+    setExpenseModalOpen(false);
+    setEditingExpense(null);
+    setDefaultModalFriendId(null);
+
+    const taggedFriends = (savedExpense.splits || []).filter((s) => s.memberId !== 'you');
+    if (savedExpense.type === 'solo' || taggedFriends.length === 0) {
+      showToast(
+        '⚡ SOLO EXPENSE LOGGED',
+        `${savedExpense.title} (${formatRupees(savedExpense.totalPaise)}) added to My True Spend.`
+      );
+    } else {
+      const firstSplit = taggedFriends[0];
+      const friendName = friendsMap[firstSplit.memberId]?.name || 'Friend';
+      const moreCount = taggedFriends.length > 1 ? ` +${taggedFriends.length - 1} more` : '';
+      const actionVerb = isEdit ? 'updated' : 'logged';
+      const detail =
+        savedExpense.paidBy === 'you'
+          ? `${user.name} ${actionVerb} "${savedExpense.title}" — ${friendName} owes ${formatRupees(firstSplit.amountPaise)}${moreCount}`
+          : `${friendsMap[savedExpense.paidBy]?.name || 'Friend'} paid "${savedExpense.title}" — Your share ${formatRupees(
+              savedExpense.splits.find((s) => s.memberId === 'you')?.amountPaise ?? 0
+            )}`;
+      showToast(`📲 ${friendName.toUpperCase()}'S PHONE`, detail);
+      dispatchBrowserNotification(`SplitFeed • ${friendName}`, detail);
+    }
+  };
+
+  const handleDeleteExpense = async (expenseId) => {
+    const target = expenses.find((e) => e.id === expenseId);
+
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        await deleteCloudExpense(expenseId);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+      } catch (err) {
+        showToast('⚠️ DELETE FAILED', err.message || 'Could not remove entry.');
+        setCloudSyncing(false);
+        return;
+      } finally {
+        setCloudSyncing(false);
+      }
+    } else {
+      setLocalExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+      if (target && target.type !== 'solo') {
+        setLocalNotifications((prev) => [
+          {
+            id: `notif-${Date.now()}`,
+            actorName: user.name,
+            expenseId,
+            action: 'deleted',
+            title: '🗑️ Split Deleted',
+            message: `${user.name} deleted "${target.title}" (${formatRupees(
+              target.totalPaise
+            )}).`,
+            amountPaise: target.totalPaise,
+            isRead: false,
+            createdAt: Date.now(),
+          },
+          ...prev,
+        ]);
+      }
+    }
+
+    if (target) {
+      showToast('🗑️ ENTRY REMOVED', `Deleted "${target.title}" from ledger.`);
+    }
+  };
+
+  const handleSettleUp = async (friend, netPaise) => {
+    if (netPaise === 0) return;
+    const now = new Date();
+    const formattedTime = now.toLocaleTimeString('en-US', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+    const absAmount = Math.abs(netPaise);
+
+    const settlement = {
+      id: `settle-${Date.now()}`,
+      title: netPaise > 0 ? `${friend.name} Settled Up` : `Paid ${friend.name} Settlement`,
+      category: 'SETTLED',
+      type: 'settlement',
+      date: getLocalTodayISO(),
+      time: formattedTime,
+      createdAt: Date.now(),
+      paidBy: netPaise > 0 ? friend.id : 'you',
+      recipientId: netPaise > 0 ? 'you' : friend.id,
+      totalPaise: absAmount,
+      splitMode: 'exact',
+      splits: [],
+      auditLogs: [
+        {
+          id: `aud-${Date.now()}`,
+          action: 'settled',
+          actorName: user.name,
+          summaryText: `Settled by ${user.name} (${formatRupees(absAmount)}) at ${formattedTime}`,
+          newTotalPaise: absAmount,
+          createdAt: Date.now(),
+        },
+      ],
+    };
+
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        const rpcRes = await saveCloudExpense(settlement);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+        triggerPulse(rpcRes?.expense_id || settlement.id, [friend.id]);
+      } catch (err) {
+        showToast('⚠️ SETTLEMENT FAILED', err.message || 'Could not record settlement.');
+        setCloudSyncing(false);
+        return;
+      } finally {
+        setCloudSyncing(false);
+      }
+    } else {
+      setLocalExpenses((prev) => [settlement, ...prev]);
+      setLocalNotifications((prev) => [
+        {
+          id: `notif-${Date.now()}`,
+          actorName: user.name,
+          expenseId: settlement.id,
+          action: 'settled',
+          title: '🤝 Settlement Recorded',
+          message: `1-Tap Settlement of ${formatRupees(absAmount)} with ${friend.name}.`,
+          amountPaise: absAmount,
+          isRead: false,
+          createdAt: Date.now(),
+        },
+        ...prev,
+      ]);
+      triggerPulse(settlement.id, [friend.id]);
+    }
+
+    showToast(
+      `📲 ${friend.name.toUpperCase()}'S PHONE`,
+      `🤝 1-Tap Settlement of ${formatRupees(absAmount)} recorded. Balance is now ₹0!`
+    );
+  };
+
+  const handleAddFriend = async (newFriend) => {
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        const created = await addCloudFriend(session.user.id, newFriend);
+        setCloudFriends((prev) => [...prev, created]);
+        triggerPulse(null, [created.id]);
+        showToast(
+          created.isShadow ? '👤 SHADOW PROFILE CREATED' : '✨ FRIEND LINKED',
+          created.isShadow
+            ? `${created.name} (${created.handle}) added as Shadow Profile. Will auto-link on signup.`
+            : `${created.name} matched an existing SplitFeed user and linked!`
+        );
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          setSqlInitialTab('phase2');
+          setSqlSetupOpen(true);
+        } else {
+          showToast('⚠️ ADD FRIEND FAILED', err.message || 'Could not add friend.');
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+    } else {
+      setLocalFriends((prev) => [...prev, newFriend]);
+      triggerPulse(null, [newFriend.id]);
+      showToast(
+        '✨ FRIEND ADDED TO STORIES',
+        `${newFriend.name} (${newFriend.handle}) is ready for splits.`
+      );
+    }
+  };
+
+  const handleResetDemo = () => {
+    setLocalFriends(createDemoFriends());
+    setLocalExpenses(createDemoExpenses());
+    setLocalNotifications(createDemoNotifications());
+    setFilterType('ALL');
+    setSearchQuery('');
+    setDrawerFriendId(null);
+    showToast('🔄 DEMO DATA RESET', 'Restored fresh Phase 3 local demo ledger & audit logs.');
+  };
+
+  const handleMarkOneRead = async (notifId) => {
+    if (isCloudActive) {
+      setCloudNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, isRead: true } : n))
+      );
+      await markCloudNotificationRead(notifId);
+    } else {
+      setLocalNotifications((prev) =>
+        prev.map((n) => (n.id === notifId ? { ...n, isRead: true } : n))
+      );
+    }
+  };
+
+  const handleMarkAllRead = async () => {
+    if (isCloudActive && session?.user?.id) {
+      setCloudNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+      await markAllCloudNotificationsRead(session.user.id);
+    } else {
+      setLocalNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    }
+  };
+
+  const handleEnableBrowserAlerts = async () => {
+    const result = await requestBrowserNotificationPermission();
+    setBrowserPermission(result);
+    if (result === 'granted') {
+      dispatchBrowserNotification(
+        'SplitFeed Alerts Active',
+        'You will receive live alerts whenever a friend adds, edits, or deletes a split.'
+      );
+    }
+  };
+
+  const handleCompleteOnboarding = async (fields) => {
+    if (!session?.user?.id) return;
+    try {
+      const { profile, claimedCount } = await completeOnboardingProfile(session.user.id, fields);
+      setCloudProfile(profile);
+      const [ledger, notifs] = await Promise.all([
+        fetchCloudLedger(session.user.id),
+        fetchCloudNotifications(session.user.id),
+      ]);
+      setCloudFriends(ledger.friends);
+      setCloudExpenses(ledger.expenses);
+      setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
+      setCloudNotifications(notifs);
+      if (claimedCount > 0) {
+        showToast(
+          '🔗 SHADOW PROFILES CLAIMED',
+          `Found & linked ${claimedCount} shared friend ledger${claimedCount > 1 ? 's' : ''}!`
+        );
+      } else {
+        showToast('⚡ WELCOME TO SPLITFEED', `Signed in as ${profile.display_name}`);
+      }
+    } catch (err) {
+      if (isSchemaMissingError(err)) {
+        setSqlInitialTab('phase2');
+        setSqlSetupOpen(true);
+      } else {
+        throw err;
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+    setDrawerFriendId(null);
+  };
+
+  const openNewExpense = (friendId = null) => {
+    setEditingExpense(null);
+    setDefaultModalFriendId(friendId);
+    setExpenseModalOpen(true);
+  };
+
+  const openEditExpense = (expense) => {
+    setEditingExpense(expense);
+    setDefaultModalFriendId(null);
+    setExpenseModalOpen(true);
+  };
+
+  // Gate 1: Auth loading splash in Cloud Mode
+  if (dataMode === 'cloud' && isSupabaseConfigured && authLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#090A0F] bg-dot-matrix">
+        <div className="text-center">
+          <h1 className="font-syne text-2xl font-extrabold text-white">
+            <span className="text-[#FF3366]">Split</span>Feed
+          </h1>
+          <p className="mt-2 font-mono-num text-xs text-[#00F0FF]">
+            CONNECTING TO SUPABASE...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Gate 2: Auth Screen when Cloud Mode is active and not logged in
+  if (dataMode === 'cloud' && isSupabaseConfigured && !session) {
+    return (
+      <AuthScreen
+        onUseLocalMode={() => {
+          setDataMode('local');
+          showToast('💾 LOCAL MODE ACTIVE', 'Using offline demo ledger in browser storage.');
+        }}
+      />
+    );
+  }
+
+  // Gate 3: Onboarding Screen if signed in & schema exists & profile missing or not onboarded yet
+  if (
+    isCloudActive &&
+    !sqlSetupOpen &&
+    !cloudSyncing &&
+    (!cloudProfile || !cloudProfile.onboarded)
+  ) {
+    return (
+      <OnboardingModal
+        initialEmail={session.user.email || ''}
+        initialPhone={session.user.phone || ''}
+        initialName={
+          cloudProfile?.display_name && cloudProfile.display_name !== 'New User'
+            ? cloudProfile.display_name
+            : session.user.user_metadata?.full_name || ''
+        }
+        onComplete={handleCompleteOnboarding}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-[#0A0A0C] text-[#F5F5F7]">
+      <NotificationToast toast={toast} onDismiss={() => setToast(null)} />
+
+      <div className="mx-auto flex min-h-screen max-w-5xl justify-center gap-6 px-0 sm:px-4 sm:py-4">
+        {/* Main Mobile-First Frame */}
+        <div className="relative flex min-h-screen w-full max-w-md flex-col border-x border-white/[0.06] bg-[#0A0A0C] sm:min-h-[calc(100vh-2rem)] sm:rounded-[26px] sm:border">
+          {/* Minimal Header matching Screenshot 1 */}
+          <header className="sticky top-0 z-20 flex items-center justify-between bg-[#0A0A0C]/95 px-4 py-3 backdrop-blur-md sm:rounded-t-[26px]">
+            <div className="flex w-16 items-center">
+              {isSupabaseConfigured && (
+                <button
+                  type="button"
+                  onClick={() => setDataMode((prev) => (prev === 'cloud' ? 'local' : 'cloud'))}
+                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  title={isCloudActive ? 'Cloud mode (tap for Local)' : 'Local mode (tap for Cloud)'}
+                  aria-label="Toggle Cloud or Local mode"
+                >
+                  {isCloudActive ? (
+                    realtimeConnected ? (
+                      <Radio className="h-4 w-4 text-[#A3E635]" />
+                    ) : (
+                      <Cloud className="h-4 w-4 text-zinc-300" />
+                    )
+                  ) : (
+                    <HardDrive className="h-4 w-4 text-zinc-400" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            {/* Centered Brand Mark matching Screenshot 1 ("Expense" red/white split + underline) */}
+            <h1 className="font-display text-[22px] font-bold tracking-tight leading-none">
+              <span className="border-b-2 border-[#EF4444] pb-[1px] text-[#EF4444]">Split</span>
+              <span className="border-b-2 border-white pb-[1px] text-white">Feed</span>
+            </h1>
+
+            <div className="flex w-16 items-center justify-end gap-1">
+              <button
+                type="button"
+                onClick={() => setNotifModalOpen(true)}
+                className="relative rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                title="Alerts"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#EF4444]" />
+                )}
+              </button>
+
+              {isCloudActive ? (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  title="Sign out"
+                  aria-label="Sign out"
+                >
+                  <LogOut className="h-4 w-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleResetDemo}
+                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  title="Reset Demo"
+                  aria-label="Reset Demo"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          </header>
+
+          {/* Optional Phase 3 SQL Upgrade Bar */}
+          {isCloudActive && needsPhase3Migration && (
+            <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.03] px-4 py-1.5 text-[11px] text-zinc-300">
+              <span>Run Phase 3 SQL</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSqlInitialTab('phase3');
+                  setSqlSetupOpen(true);
+                }}
+                className="font-mono-num text-[10px] font-bold text-white underline"
+              >
+                SQL
+              </button>
+            </div>
+          )}
+
+          {/* Pinned Stories Bar */}
+          <StoriesBar
+            user={user}
+            friends={friends}
+            ledgerSummary={ledgerSummary}
+            activeFriendId={drawerFriendId}
+            pulsingFriendIds={pulsingFriendIds}
+            onSelectFriend={(fid) => setDrawerFriendId(fid)}
+            onResetFilter={() => {
+              setDrawerFriendId(null);
+              setActiveTab('feed');
+              setFilterType('ALL');
+            }}
+            onOpenAddFriend={() => setAddFriendOpen(true)}
+          />
+
+          {/* Main Scrollable Content */}
+          <main className="flex-1 pb-24">
+            {activeTab === 'feed' ? (
+              <>
+                {/* Minimal Ambient Bento Strip (Screenshot 2 inspired) */}
+                <section
+                  aria-label="Balances"
+                  className="grid grid-cols-3 gap-2 px-3 pt-3"
+                >
+                  <div className="ambient-card-neutral rounded-2xl p-2.5">
+                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
+                      SPEND
+                    </span>
+                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-white">
+                      {formatRupees(ledgerSummary.myTrueSpendPaise)}
+                    </p>
+                  </div>
+
+                  <div className="ambient-card-lime rounded-2xl p-2.5">
+                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
+                      RECEIVE
+                    </span>
+                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-[#A3E635]">
+                      +{formatRupees(ledgerSummary.totalToReceivePaise)}
+                    </p>
+                  </div>
+
+                  <div className="ambient-card-red rounded-2xl p-2.5">
+                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
+                      PAY
+                    </span>
+                    <p className="mt-1 font-mono-num text-[14px] font-semibold text-[#EF4444]">
+                      -{formatRupees(ledgerSummary.totalToPayPaise)}
+                    </p>
+                  </div>
+                </section>
+
+                {/* Minimal Filter Pills & Search */}
+                <section className="flex items-center gap-2 px-3 pt-2.5">
+                  <div className="no-scrollbar flex items-center gap-1 overflow-x-auto">
+                    {[
+                      { id: 'ALL', label: 'All' },
+                      { id: 'SOLO', label: 'Solo' },
+                      { id: 'SPLIT', label: 'Split' },
+                      { id: 'SETTLEMENTS', label: 'Settled' },
+                    ].map((pill) => {
+                      const active = filterType === pill.id;
+                      return (
+                        <button
+                          key={pill.id}
+                          type="button"
+                          onClick={() => setFilterType(pill.id)}
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? 'bg-white text-[#0A0A0C]'
+                              : 'bg-white/[0.04] text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {pill.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="relative flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3 w-3 -translate-y-1/2 text-zinc-500" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Search"
+                      className="w-full rounded-full border border-white/[0.06] bg-[#141518] py-1 pl-7 pr-6 text-[11px] text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                        aria-label="Clear search"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </section>
+
+                {/* Date-Wise Feed */}
+                <section aria-label="Expense Feed" className="mt-3 space-y-4 px-3">
+                  {groupedFeed.length === 0 ? (
+                    <div className="brutal-card rounded-2xl p-8 text-center">
+                      <p className="font-pixel text-xs text-zinc-400">EMPTY</p>
+                    </div>
+                  ) : (
+                    groupedFeed.map((group) => (
+                      <div key={group.date} className="space-y-2">
+                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1 backdrop-blur">
+                          <span className="font-pixel text-[13px] text-zinc-200">
+                            {formatDateShort(group.date)}
+                          </span>
+                          <span className="font-mono-num text-[11px] text-zinc-500">
+                            {formatRupees(group.dayTrueSpendPaise)}
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {group.items.map((expense) => (
+                            <FeedCard
+                              key={expense.id}
+                              expense={expense}
+                              friendsMap={friendsMap}
+                              isPulsing={pulsingExpenseIds.includes(expense.id)}
+                              onEdit={openEditExpense}
+                              onDelete={handleDeleteExpense}
+                              onSelectFriend={(fid) => setDrawerFriendId(fid)}
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </section>
+              </>
+            ) : (
+              /* Friends Directory Tab */
+              <section className="space-y-2 p-3">
+                <div className="flex items-center justify-between px-1">
+                  <h2 className="font-pixel text-xs text-zinc-300">
+                    Friends ({friends.length})
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setAddFriendOpen(true)}
+                    className="text-xs font-medium text-zinc-300 hover:text-white"
+                  >
+                    + Add
+                  </button>
+                </div>
+
+                {friends.length === 0 ? (
+                  <div className="brutal-card rounded-2xl p-6 text-center text-xs text-zinc-500">
+                    No friends yet.
+                  </div>
+                ) : (
+                  friends.map((friend) => {
+                    const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
+                    return (
+                      <button
+                        key={friend.id}
+                        type="button"
+                        onClick={() => setDrawerFriendId(friend.id)}
+                        className="brutal-card brutal-card-hover flex w-full items-center justify-between rounded-2xl p-3 text-left"
+                      >
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`rounded-full p-[2px] ${
+                              s.netPaise > 0
+                                ? 'border-2 border-[#A3E635]/80'
+                                : s.netPaise < 0
+                                  ? 'border-2 border-[#EF4444]/85'
+                                  : 'border border-dashed border-zinc-700'
+                            }`}
+                          >
+                            <FunkyLogo
+                              avatarId={friend.avatarId}
+                              accentColor="#E4E4E7"
+                              size={38}
+                            />
+                          </div>
+                          <div>
+                            <p className="text-sm font-semibold text-white">{friend.name}</p>
+                            <p className="font-mono-num text-[10px] text-zinc-500">
+                              {friend.handle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`font-mono-num text-xs font-semibold ${
+                              s.netPaise > 0
+                                ? 'text-[#A3E635]'
+                                : s.netPaise < 0
+                                  ? 'text-[#EF4444]'
+                                  : 'text-zinc-500'
+                            }`}
+                          >
+                            {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
+                          </span>
+                          <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </section>
+            )}
+          </main>
+
+          {/* Minimal Monochrome Bottom Navigation matching Screenshot 1 */}
+          <nav
+            aria-label="Primary Navigation"
+            className="fixed bottom-0 left-1/2 z-30 flex w-full max-w-md -translate-x-1/2 items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-6 py-2.5 backdrop-blur-md sm:sticky sm:left-auto sm:translate-x-0 sm:rounded-b-[26px]"
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('feed')}
+              className={`flex h-10 w-20 items-center justify-center rounded-full transition-colors ${
+                activeTab === 'feed'
+                  ? 'bg-[#1D1E22] text-white'
+                  : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+              aria-label="Home"
+            >
+              <Home className="h-5 w-5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openNewExpense(null)}
+              className="brutal-btn flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A0A0C] transition-transform"
+              aria-label="Log Expense"
+              title="Log Expense"
+            >
+              <Plus className="h-5 w-5" strokeWidth={2.5} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('friends')}
+              className={`flex h-10 w-20 items-center justify-center rounded-full transition-colors ${
+                activeTab === 'friends'
+                  ? 'bg-[#1D1E22] text-white'
+                  : 'text-zinc-500 hover:text-zinc-200'
+              }`}
+              aria-label="Friends"
+            >
+              <Users className="h-5 w-5" />
+            </button>
+          </nav>
+        </div>
+
+        {/* Desktop Companion Side Panel */}
+        <DiagnosticsPanel
+          friends={friends}
+          expenses={expenses}
+          ledgerSummary={ledgerSummary}
+          onSelectFriend={(fid) => setDrawerFriendId(fid)}
+          dataMode={isCloudActive ? 'cloud' : 'local'}
+          realtimeConnected={realtimeConnected}
+        />
+      </div>
+
+      {/* Modals & Drawers */}
+      <ExpenseModal
+        isOpen={expenseModalOpen}
+        onClose={() => {
+          setExpenseModalOpen(false);
+          setEditingExpense(null);
+        }}
+        onSave={handleSaveExpense}
+        user={user}
+        friends={friends}
+        existingExpenses={expenses}
+        editingExpense={editingExpense}
+        defaultFriendId={defaultModalFriendId}
+      />
+
+      <FriendDrawer
+        friend={activeDrawerFriend}
+        stats={activeDrawerFriend ? ledgerSummary.byFriend[activeDrawerFriend.id] : null}
+        sharedExpenses={activeDrawerExpenses}
+        user={user}
+        friendsMap={friendsMap}
+        onClose={() => setDrawerFriendId(null)}
+        onSettleUp={handleSettleUp}
+        onLogWithFriend={(fid) => {
+          setDrawerFriendId(null);
+          openNewExpense(fid);
+        }}
+        onEditExpense={(exp) => {
+          setDrawerFriendId(null);
+          openEditExpense(exp);
+        }}
+        onDeleteExpense={handleDeleteExpense}
+      />
+
+      <AddFriendModal
+        isOpen={addFriendOpen}
+        onClose={() => setAddFriendOpen(false)}
+        onAddFriend={handleAddFriend}
+      />
+
+      <NotificationCenterModal
+        isOpen={notifModalOpen}
+        onClose={() => setNotifModalOpen(false)}
+        notifications={notifications}
+        unreadCount={unreadCount}
+        onMarkAllRead={handleMarkAllRead}
+        onMarkOneRead={handleMarkOneRead}
+        browserPermission={browserPermission}
+        onEnableBrowserAlerts={handleEnableBrowserAlerts}
+      />
+
+      <SqlSetupModal
+        isOpen={sqlSetupOpen}
+        initialTab={sqlInitialTab}
+        onClose={() => setSqlSetupOpen(false)}
+        onRetrySync={() => syncCloudState(session)}
+        onSwitchLocal={() => {
+          setSqlSetupOpen(false);
+          setDataMode('local');
+        }}
+      />
+    </div>
+  );
+}
