@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Pencil, Trash2, ShieldCheck } from 'lucide-react';
+import { Pencil, Trash2, ShieldCheck, ChevronDown } from 'lucide-react';
 import { analyzeExpenseForYou, formatRupees } from '../engine/ledger.js';
 
 /**
- * Minimal Monochrome Expense Feed Card matching Screenshot 1:
- * - Collapsed (default): Title + single-line payer subtitle on left, big pixel-mono +/- score on right.
- * - Expanded (on tap): Dotted-leader receipt breakdown (`You ---- ₹80`), subtle Edit/Delete, and Audit Trail.
+ * Minimal Monochrome Expense Feed Card:
+ * - Collapsed: Clear title & single-line payer context on left; unified color (+/- ₹) on right.
+ * - Expanded: Receipt split breakdown (`Member ---- ₹amount`) + explicit Edit / Delete buttons.
  */
 export function FeedCard({
   expense,
@@ -33,39 +33,45 @@ export function FeedCard({
         : friendsMap[expense.recipientId] || { id: expense.recipientId, name: 'Friend' }
       : null;
 
-  // Big pixel-mono score on the right (exact match to Screenshot 1: -30 red, +160 gold/white)
-  let bigFigureText = formatRupees(expense.totalPaise, { compact: true });
+  // Unified semantic colors across entire app:
+  // #A3E635 (lime) = owed to you (+₹), #EF4444 (red) = you owe (-₹), zinc = solo/settled
+  let bigFigureText = formatRupees(expense.totalPaise);
   let bigFigureColor = 'text-zinc-100';
+  let impactHint = '';
 
   if (isSettlement) {
     bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-zinc-400';
+    bigFigureColor = 'text-zinc-300';
+    impactHint = 'Settled';
   } else if (!isSolo) {
     if (analysis.netImpactPaise > 0) {
-      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true, compact: true });
-      bigFigureColor = expanded ? 'text-white' : 'text-[#FACC15]';
+      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true });
+      bigFigureColor = 'text-[#A3E635]';
+      impactHint = 'Owed to you';
     } else if (analysis.netImpactPaise < 0) {
-      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true, compact: true });
+      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true });
       bigFigureColor = 'text-[#EF4444]';
+      impactHint = 'You owe';
     } else {
-      bigFigureText = '0';
+      bigFigureText = '₹0';
       bigFigureColor = 'text-zinc-500';
+      impactHint = 'Settled';
     }
   } else {
     bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-zinc-200';
+    bigFigureColor = 'text-zinc-100';
+    impactHint = 'Solo';
   }
 
-  // Single concise subtitle line
   let subtitle = '';
   if (isSettlement) {
-    subtitle = `${payer.name} → ${recipient?.name || 'Friend'} • Settled`;
+    subtitle = `${payer.name} → ${recipient?.name || 'Friend'}`;
   } else if (isSolo) {
-    subtitle = `You Paid ${formatRupees(expense.totalPaise)} • Solo`;
+    subtitle = 'Personal expense';
   } else if (expense.paidBy === 'you') {
-    subtitle = `You Paid ${formatRupees(expense.totalPaise)}`;
+    subtitle = `You paid ${formatRupees(expense.totalPaise)} total`;
   } else {
-    subtitle = `Paid by ${payer.name}`;
+    subtitle = `${payer.name} paid ${formatRupees(expense.totalPaise)} total`;
   }
 
   const auditLogs = expense.auditLogs || [];
@@ -77,7 +83,7 @@ export function FeedCard({
         isPulsing ? 'animate-live-pulse' : ''
       }`}
     >
-      {/* Main Compact Row (Tap anywhere to toggle dotted receipt) */}
+      {/* Main Compact Row */}
       <div
         role="button"
         tabIndex={0}
@@ -91,35 +97,36 @@ export function FeedCard({
         className="flex cursor-pointer items-center justify-between gap-3 focus:outline-none"
       >
         <div className="min-w-0 flex-1">
-          <h3 className="truncate text-[15px] sm:text-[16px] font-bold tracking-tight text-white leading-snug">
-            {expense.title}
-          </h3>
-          <p className="mt-0.5 truncate text-[11.5px] sm:text-[12px] text-zinc-400">
-            {expense.paidBy !== 'you' && !isSettlement ? (
-              <>
-                Paid by{' '}
-                <span className="underline decoration-zinc-600 underline-offset-2 text-zinc-300">
-                  {payer.name}
-                </span>
-              </>
-            ) : (
-              subtitle
-            )}
-          </p>
+          <div className="flex items-center gap-1.5">
+            <h3 className="truncate text-[14.5px] sm:text-[15.5px] font-semibold tracking-tight text-white">
+              {expense.title}
+            </h3>
+            <ChevronDown
+              className={`h-3.5 w-3.5 shrink-0 text-zinc-600 transition-transform duration-150 ${
+                expanded ? 'rotate-180 text-zinc-400' : ''
+              }`}
+            />
+          </div>
+          <p className="mt-0.5 truncate text-[11.5px] text-zinc-400">{subtitle}</p>
         </div>
 
-        <span
-          className={`shrink-0 font-pixel text-[20px] sm:text-[24px] leading-none tracking-tight ${bigFigureColor}`}
-        >
-          {bigFigureText}
-        </span>
+        <div className="shrink-0 text-right">
+          <span
+            className={`block font-mono-num text-[15px] sm:text-[17px] font-bold tracking-tight ${bigFigureColor}`}
+          >
+            {bigFigureText}
+          </span>
+          <span className="block font-mono-num text-[9.5px] text-zinc-500">
+            {impactHint}
+          </span>
+        </div>
       </div>
 
-      {/* Expanded Receipt Dotted-Leader Breakdown (Screenshot 1 Card 3) */}
+      {/* Expanded Receipt Breakdown & Actions */}
       {expanded && (
-        <div className="mt-3 space-y-2 border-t border-white/[0.06] pt-2.5">
+        <div className="mt-3 space-y-2.5 border-t border-white/[0.06] pt-2.5">
           {!isSettlement && !isSolo && (
-            <div className="space-y-1 font-mono-num text-[11.5px]">
+            <div className="space-y-1.5 font-mono-num text-[11.5px]">
               {(expense.splits || []).map((split) => {
                 const member =
                   split.memberId === 'you'
@@ -155,24 +162,24 @@ export function FeedCard({
             </div>
           )}
 
-          {/* Minimal Actions & Audit Trail inside expanded drawer */}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <div className="flex items-center gap-1.5 min-w-0">
+          {/* Timestamp / Audit + Clean Labeled Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
               {latestAudit ? (
                 <>
                   <ShieldCheck className="h-3 w-3 shrink-0 text-zinc-500" />
-                  <span className="truncate font-mono-num text-[9.5px] text-zinc-500">
+                  <span className="truncate font-mono-num text-[10px] text-zinc-500">
                     {latestAudit.summaryText}
                   </span>
                 </>
               ) : (
-                <span className="font-mono-num text-[9.5px] text-zinc-500">
+                <span className="font-mono-num text-[10px] text-zinc-500">
                   {expense.time || '12:00 PM'}
                 </span>
               )}
             </div>
 
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex shrink-0 items-center gap-1.5">
               {!isSettlement && (
                 <button
                   type="button"
@@ -180,11 +187,11 @@ export function FeedCard({
                     e.stopPropagation();
                     onEdit(expense);
                   }}
-                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                  title="Edit"
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono-num text-[10px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
                   aria-label={`Edit ${expense.title}`}
                 >
-                  <Pencil className="h-3.5 w-3.5" />
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
                 </button>
               )}
               <button
@@ -193,11 +200,11 @@ export function FeedCard({
                   e.stopPropagation();
                   onDelete(expense.id);
                 }}
-                className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-[#EF4444]"
-                title="Delete"
+                className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 font-mono-num text-[10px] font-medium text-zinc-400 transition-colors hover:border-[#EF4444]/40 hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
                 aria-label={`Delete ${expense.title}`}
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <Trash2 className="h-3 w-3" />
+                <span>Delete</span>
               </button>
             </div>
           </div>
