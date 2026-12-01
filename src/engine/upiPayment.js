@@ -80,10 +80,19 @@ export function generateTransactionRef(prefix = 'SF') {
 
 /**
  * Strip unsafe delimiter/control characters from payee names & notes cleanly.
+ * Decodes single-encoded URI components first if already percent-encoded so we never double-encode (%2520).
  */
 export function sanitizeUpiText(value, maxLen = 48, fallback = '') {
-  const cleaned = String(value || '')
-    .replace(/[\u0000-\u001f\u007f<>`"&=?#]/g, ' ')
+  let raw = String(value || '');
+  try {
+    if (/%[0-9A-Fa-f]{2}/.test(raw)) {
+      raw = decodeURIComponent(raw);
+    }
+  } catch {
+    // Keep original text if partial/non-URI percent sign exists
+  }
+  const cleaned = raw
+    .replace(/[\u0000-\u001f\u007f<>`"&=?#%]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   const base = cleaned || fallback;
@@ -121,7 +130,8 @@ export function maskUpiUriForLogs(uri) {
 
 /**
  * Build a clean standard `upi://pay?...` deep link with unique `tr` and strict validation.
- * Note: Only uses core parameters (`pa`, `pn`, `tr`, optional `am`, `cu=INR`, `tn`).
+ * - With Amount (`includeAmount = true`): requires positive integer `amountPaise` and includes `am`.
+ * - VPA Only (`includeAmount = false`): omits `am` completely and does NOT require a valid amount.
  * Does NOT fabricate merchant-only params (`mc`, `sign`, `orgid`).
  */
 export function buildUpiDeepLink({
@@ -136,15 +146,14 @@ export function buildUpiDeepLink({
   if (!isValidUpiId(cleanVpa)) return '';
 
   if (includeAmount) {
-    if (!Number.isInteger(amountPaise) || amountPaise <= 0 || amountPaise > MAX_UPI_PAISE) {
+    if (
+      !Number.isFinite(amountPaise) ||
+      !Number.isInteger(amountPaise) ||
+      amountPaise <= 0 ||
+      amountPaise > MAX_UPI_PAISE
+    ) {
       return '';
     }
-  } else if (
-    amountPaise !== undefined &&
-    amountPaise !== null &&
-    (!Number.isInteger(amountPaise) || amountPaise <= 0)
-  ) {
-    return '';
   }
 
   const safeRef = TX_REF_REGEX.test(String(txRef || '').trim())
@@ -168,6 +177,45 @@ export function buildUpiDeepLink({
   parts.push(`tn=${encodeURIComponent(cleanNote)}`);
 
   return `upi://pay?${parts.join('&')}`;
+}
+
+/**
+ * Resolve both Dynamic (`With Amount`) and Static (`VPA Only`) UPI URIs and pick `selectedUri`
+ * consistently so VPA Only remains available even when `amountPaise` is empty or invalid.
+ */
+export function resolveUpiQrSelection({
+  upiId,
+  payeeName,
+  amountPaise,
+  note,
+  txRef,
+  includeAmountInQr = true,
+}) {
+  const dynamicUri = buildUpiDeepLink({
+    upiId,
+    payeeName,
+    amountPaise,
+    note,
+    txRef,
+    includeAmount: true,
+  });
+
+  const staticUri = buildUpiDeepLink({
+    upiId,
+    payeeName,
+    amountPaise: undefined,
+    note,
+    txRef,
+    includeAmount: false,
+  });
+
+  const selectedUri = includeAmountInQr ? dynamicUri : staticUri;
+
+  return {
+    dynamicUri,
+    staticUri,
+    selectedUri,
+  };
 }
 
 /**
@@ -279,6 +327,24 @@ export function validateQrPayload(qrPayload, expectedUri) {
   }
 
   return { valid: true, reason: '', params: parsed.params };
+}
+
+/**
+ * Decode mixed QRCode segments (`Byte` Uint8Array, `Alphanumeric` / `Numeric` strings) cleanly.
+ */
+export function decodeQrSegmentsText(qrObj) {
+  if (!qrObj?.segments?.length) return '';
+  const decoder = new TextDecoder();
+  return qrObj.segments
+    .map((seg) => {
+      if (typeof seg?.data === 'string') return seg.data;
+      if (seg?.data instanceof Uint8Array) return decoder.decode(seg.data);
+      if (Array.isArray(seg?.data) || ArrayBuffer.isView(seg?.data)) {
+        return decoder.decode(new Uint8Array(seg.data.buffer || seg.data));
+      }
+      return '';
+    })
+    .join('');
 }
 
 const SENSITIVE_LOG_KEY_REGEX = /(pin|otp|mpin|cvv|password|secret|token|card)/i;
