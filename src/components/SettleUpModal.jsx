@@ -27,7 +27,7 @@ import {
   SUPPORTED_UPI_APPS,
   isValidUpiId,
   generateTransactionRef,
-  buildUpiDeepLink,
+  resolveUpiQrSelection,
   maskUpiUriForLogs,
   initiateUpiHandoff,
   verifyPaymentStatus,
@@ -145,29 +145,16 @@ export function SettleUpModal({
   const isValidAmount = settlePaise > 0 && settlePaise <= absNetPaise;
   const hasValidUpi = isValidUpiId(upiId);
 
-  const dynamicUri =
-    isValidAmount && hasValidUpi
-      ? buildUpiDeepLink({
-          upiId: upiId.trim(),
-          payeeName: youOweFriend ? friend?.name : user?.name || 'SplitFeed',
-          amountPaise: settlePaise,
-          note: `SplitFeed settle ${friend?.name || 'Friend'}`,
-          txRef,
-          includeAmount: true,
-        })
-      : '';
-
-  const staticUri =
-    isValidAmount && hasValidUpi
-      ? buildUpiDeepLink({
-          upiId: upiId.trim(),
-          payeeName: youOweFriend ? friend?.name : user?.name || 'SplitFeed',
-          amountPaise: settlePaise,
-          note: `SplitFeed settle ${friend?.name || 'Friend'}`,
-          txRef,
-          includeAmount: false,
-        })
-      : '';
+  const { dynamicUri, staticUri, selectedUri } = hasValidUpi
+    ? resolveUpiQrSelection({
+        upiId: upiId.trim(),
+        payeeName: youOweFriend ? friend?.name : user?.name || 'SplitFeed',
+        amountPaise: isValidAmount ? settlePaise : 0,
+        note: `SplitFeed settle ${friend?.name || 'Friend'}`,
+        txRef,
+        includeAmountInQr,
+      })
+    : { dynamicUri: '', staticUri: '', selectedUri: '' };
 
   const gate = evaluateSettlementGate({
     method,
@@ -334,7 +321,7 @@ export function SettleUpModal({
   };
 
   const handleLaunchApp = () => {
-    if (!dynamicUri) return;
+    if (!selectedUri) return;
     persistUpi(upiId);
     setPaymentStatus(PAYMENT_STATUS.PENDING);
     setProviderVerified(false);
@@ -342,7 +329,7 @@ export function SettleUpModal({
 
     const res = initiateUpiHandoff({
       appId: selectedApp,
-      standardUri: includeAmountInQr ? dynamicUri : staticUri,
+      standardUri: selectedUri,
       onUnavailable: ({ reason }) => {
         setStatusReason(reason);
         appendLog(
@@ -351,7 +338,7 @@ export function SettleUpModal({
             status: PAYMENT_STATUS.PENDING,
             txRef,
             upiId,
-            uri: dynamicUri,
+            uri: selectedUri,
             appId: selectedApp,
             message: 'UPI app did not launch on this device.',
             reason,
@@ -366,7 +353,7 @@ export function SettleUpModal({
         status: res.status,
         txRef,
         upiId,
-        uri: dynamicUri,
+        uri: selectedUri,
         appId: selectedApp,
         message: res.launched
           ? `Launched ${selectedApp} handoff; settlement remains PENDING verification.`
@@ -426,7 +413,7 @@ export function SettleUpModal({
         status: PAYMENT_STATUS.FAILED,
         txRef,
         upiId,
-        uri: dynamicUri,
+        uri: selectedUri,
         appId: selectedApp,
         message: 'User reported transaction failure / security decline.',
         reason: securityMsg,
@@ -461,7 +448,9 @@ export function SettleUpModal({
 
   const whatsappUrl = hasValidUpi
     ? `https://wa.me/?text=${encodeURIComponent(
-        `Hey ${friend.name}, please pay ${formatRupees(settlePaise)} on SplitFeed to UPI ID: ${upiId.trim()} (Ref: ${txRef})`
+        `Hey ${friend.name}, please pay ${
+          isValidAmount ? formatRupees(settlePaise) : 'your pending balance'
+        } on SplitFeed to UPI ID: ${upiId.trim()} (Ref: ${txRef})`
       )}`
     : '';
 
@@ -748,8 +737,9 @@ export function SettleUpModal({
                       {youOweFriend ? (
                         <button
                           type="button"
+                          disabled={!selectedUri}
                           onClick={handleLaunchApp}
-                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-2 font-mono-num text-[11px] font-bold text-[#0A0A0C] hover:opacity-90"
+                          className="flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white py-2 font-mono-num text-[11px] font-bold text-[#0A0A0C] hover:opacity-90 disabled:opacity-40"
                         >
                           <Smartphone className="h-3.5 w-3.5" />
                           <span>
@@ -874,7 +864,7 @@ export function SettleUpModal({
                     {showDiagnostics && (
                       <div className="max-h-40 space-y-1.5 overflow-y-auto border-t border-white/[0.06] p-2.5 font-mono-num text-[9.5px] text-zinc-400">
                         <p className="break-all text-zinc-500">
-                          URI: {maskUpiUriForLogs(includeAmountInQr ? dynamicUri : staticUri)}
+                          URI: {maskUpiUriForLogs(selectedUri)}
                         </p>
                         {diagnosticLogs.map((log) => (
                           <div key={log.id} className="rounded border border-white/[0.05] p-1.5">

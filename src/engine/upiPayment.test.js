@@ -1,11 +1,15 @@
 import { describe, it, expect, vi } from 'vitest';
+import QRCode from 'qrcode';
 import {
   PAYMENT_STATUS,
   isValidUpiId,
   generateTransactionRef,
   buildUpiDeepLink,
+  resolveUpiQrSelection,
+  parseUpiUri,
   buildUpiAppHandoffUri,
   validateQrPayload,
+  decodeQrSegmentsText,
   maskUpiId,
   maskUpiUriForLogs,
   createUpiDiagnosticEntry,
@@ -409,5 +413,149 @@ describe('SplitFeed Hardened UPI Payment & Verification Suite (12 Cases)', () =>
     expect(noServer.active).toBe(false);
 
     vi.useRealTimers();
+  });
+});
+
+function decodeQrUriFromLibrary(uri) {
+  const qr = QRCode.create(uri, { errorCorrectionLevel: 'M' });
+  return decodeQrSegmentsText(qr);
+}
+
+describe('SplitFeed UPI QR Mode Toggle & Payload Verification Suite (8 Cases)', () => {
+  it('1. With Amount QR contains valid formatted am parameter', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'harshit@okaxis',
+      payeeName: 'Harshit',
+      amountPaise: 45075,
+      txRef: 'SFMODE0001',
+      includeAmount: true,
+    });
+    const parsed = parseUpiUri(uri);
+    expect(parsed.valid).toBe(true);
+    expect(parsed.params.am).toBe('450.75');
+    expect(parsed.params.cu).toBe('INR');
+  });
+
+  it('2. VPA Only QR does not contain am parameter at all', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'harshit@okaxis',
+      payeeName: 'Harshit',
+      amountPaise: 45075,
+      txRef: 'SFMODE0002',
+      includeAmount: false,
+    });
+    expect(uri).not.toContain('am=');
+    const parsed = parseUpiUri(uri);
+    expect(parsed.valid).toBe(true);
+    expect(parsed.params.pa).toBe('harshit@okaxis');
+    expect(parsed.params.pn).toBe('Harshit');
+    expect(parsed.params.cu).toBe('INR');
+    expect(parsed.params.am).toBeUndefined();
+  });
+
+  it('3. VPA Only works even when amount is missing, zero, negative, or invalid float', () => {
+    for (const badAmount of [undefined, null, 0, -500, NaN, 12.34]) {
+      const { dynamicUri, staticUri, selectedUri } = resolveUpiQrSelection({
+        upiId: 'amit@ybl',
+        payeeName: 'Amit',
+        amountPaise: badAmount,
+        txRef: 'SFVPAONLY3',
+        includeAmountInQr: false,
+      });
+      expect(dynamicUri).toBe('');
+      expect(staticUri.startsWith('upi://pay?')).toBe(true);
+      expect(staticUri).not.toContain('am=');
+      expect(selectedUri).toBe(staticUri);
+    }
+  });
+
+  it('4. Invalid UPI ID does not generate a QR in either mode', () => {
+    for (const includeAmountInQr of [true, false]) {
+      const { dynamicUri, staticUri, selectedUri } = resolveUpiQrSelection({
+        upiId: 'invalid-vpa-without-at',
+        payeeName: 'Amit',
+        amountPaise: 10000,
+        txRef: 'SFBADVPA4',
+        includeAmountInQr,
+      });
+      expect(dynamicUri).toBe('');
+      expect(staticUri).toBe('');
+      expect(selectedUri).toBe('');
+    }
+  });
+
+  it('5. Invalid amount is rejected in With Amount mode', () => {
+    for (const badAmount of [undefined, null, 0, -100, NaN, Infinity, 99.5]) {
+      const { dynamicUri, selectedUri } = resolveUpiQrSelection({
+        upiId: 'amit@okaxis',
+        payeeName: 'Amit',
+        amountPaise: badAmount,
+        txRef: 'SFBADAMT5',
+        includeAmountInQr: true,
+      });
+      expect(dynamicUri).toBe('');
+      expect(selectedUri).toBe('');
+    }
+  });
+
+  it('6. Decoded QR bit-segment content exactly matches selected URI in both modes', async () => {
+    const withAmount = resolveUpiQrSelection({
+      upiId: 'amit@okicici',
+      payeeName: 'Amit',
+      amountPaise: 12500,
+      txRef: 'SFDECODE6A',
+      includeAmountInQr: true,
+    });
+    expect(decodeQrUriFromLibrary(withAmount.selectedUri)).toBe(withAmount.selectedUri);
+    expect(validateQrPayload(withAmount.selectedUri, withAmount.selectedUri).valid).toBe(true);
+
+    const vpaOnly = resolveUpiQrSelection({
+      upiId: 'amit@okicici',
+      payeeName: 'Amit',
+      amountPaise: 12500,
+      txRef: 'SFDECODE6B',
+      includeAmountInQr: false,
+    });
+    expect(decodeQrUriFromLibrary(vpaOnly.selectedUri)).toBe(vpaOnly.selectedUri);
+    expect(validateQrPayload(vpaOnly.selectedUri, vpaOnly.selectedUri).valid).toBe(true);
+  });
+
+  it('7. Switching QR modes updates selectedUri and rendered QR image payload cleanly', async () => {
+    const args = {
+      upiId: 'amit@okaxis',
+      payeeName: 'Amit',
+      amountPaise: 25000,
+      note: 'Dinner split',
+      txRef: 'SFSWITCH7',
+    };
+    const modeAmount = resolveUpiQrSelection({ ...args, includeAmountInQr: true });
+    const modeVpaOnly = resolveUpiQrSelection({ ...args, includeAmountInQr: false });
+
+    expect(modeAmount.selectedUri).not.toBe(modeVpaOnly.selectedUri);
+    expect(modeAmount.selectedUri).toContain('am=250.00');
+    expect(modeVpaOnly.selectedUri).not.toContain('am=');
+
+    const [pngAmount, pngVpaOnly] = await Promise.all([
+      QRCode.toDataURL(modeAmount.selectedUri),
+      QRCode.toDataURL(modeVpaOnly.selectedUri),
+    ]);
+    expect(pngAmount.startsWith('data:image/png;base64,')).toBe(true);
+    expect(pngVpaOnly.startsWith('data:image/png;base64,')).toBe(true);
+    expect(pngAmount).not.toBe(pngVpaOnly);
+  });
+
+  it('8. Never double-encodes spaces or pre-encoded URI strings', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'amit@okaxis',
+      payeeName: 'Amit%20Kumar',
+      amountPaise: 10000,
+      note: 'Coffee%20%26%20Waffles',
+      txRef: 'SFENCODE8',
+      includeAmount: true,
+    });
+    expect(uri).not.toContain('%2520');
+    expect(uri).not.toContain('%25');
+    expect(uri).toContain('pn=Amit%20Kumar');
+    expect(uri).toContain('tn=Coffee%20Waffles');
   });
 });

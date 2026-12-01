@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
 import { QrCode, CheckCircle2, AlertTriangle } from 'lucide-react';
 import { formatRupees } from '../engine/ledger.js';
-import { validateQrPayload } from '../engine/upiPayment.js';
+import { validateQrPayload, decodeQrSegmentsText } from '../engine/upiPayment.js';
 
 /**
  * Dedicated UPI QR Generator & Validator:
- * - Strictly validates QR payload against expected UPI URI before rendering.
- * - Supports toggling between Exact-Amount URI (`am=`) and Static VPA URI (without `am=`),
- *   giving users a safe fallback if PSPs block unsigned dynamic-amount P2P QRs post-PIN.
+ * - Strictly validates QR payload AND encoded QR byte segments against `selectedUri`.
+ * - Supports toggling between Exact-Amount URI (`am=`) and Static VPA Only URI (without `am=`).
+ * - VPA Only mode stays functional even when settlement amount input is empty/invalid.
  */
 export function UpiQrCard({
   dynamicUri,
@@ -18,32 +18,64 @@ export function UpiQrCard({
   onToggleIncludeAmount,
   onQrValidated,
 }) {
-  const activeUri = includeAmountInQr ? dynamicUri : staticUri;
+  const selectedUri = includeAmountInQr ? dynamicUri : staticUri;
+  const hasAnyValidVpaUri = Boolean(dynamicUri || staticUri);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [validation, setValidation] = useState({ valid: false, reason: '' });
 
   useEffect(() => {
     let active = true;
-    if (!activeUri) {
+    if (!selectedUri) {
       setQrDataUrl('');
-      setValidation({ valid: false, reason: 'No valid UPI URI available.' });
+      const missingReason = includeAmountInQr
+        ? 'Enter a valid positive amount for With Amount QR, or switch to VPA Only.'
+        : 'Enter a valid UPI ID to generate QR.';
+      setValidation({ valid: false, reason: missingReason });
+      if (hasAnyValidVpaUri) {
+        onQrValidated?.({ valid: false, reason: missingReason, uri: '' });
+      }
       return () => {
         active = false;
       };
     }
 
-    const check = validateQrPayload(activeUri, activeUri);
-    setValidation(check);
-    onQrValidated?.({ valid: check.valid, reason: check.reason, uri: activeUri });
-
+    const check = validateQrPayload(selectedUri, selectedUri);
     if (!check.valid) {
       setQrDataUrl('');
+      setValidation(check);
+      onQrValidated?.({ valid: false, reason: check.reason, uri: selectedUri });
       return () => {
         active = false;
       };
     }
 
-    QRCode.toDataURL(activeUri, {
+    // Verify encoded QR matrix segments decode back strictly to `selectedUri`
+    try {
+      const qrObj = QRCode.create(selectedUri, { errorCorrectionLevel: 'M' });
+      const decodedSegments = decodeQrSegmentsText(qrObj);
+      if (decodedSegments !== selectedUri) {
+        const mismatchReason = 'Encoded QR bit-segments do not match selected UPI URI.';
+        setQrDataUrl('');
+        setValidation({ valid: false, reason: mismatchReason });
+        onQrValidated?.({ valid: false, reason: mismatchReason, uri: selectedUri });
+        return () => {
+          active = false;
+        };
+      }
+    } catch (err) {
+      const createErr = err?.message || 'Unable to encode QR payload.';
+      setQrDataUrl('');
+      setValidation({ valid: false, reason: createErr });
+      onQrValidated?.({ valid: false, reason: createErr, uri: selectedUri });
+      return () => {
+        active = false;
+      };
+    }
+
+    setValidation(check);
+    onQrValidated?.({ valid: true, reason: '', uri: selectedUri });
+
+    QRCode.toDataURL(selectedUri, {
       width: 192,
       margin: 1,
       errorCorrectionLevel: 'M',
@@ -60,16 +92,16 @@ export function UpiQrCard({
           setQrDataUrl('');
           const errMsg = err?.message || 'Failed to render QR image.';
           setValidation({ valid: false, reason: errMsg });
-          onQrValidated?.({ valid: false, reason: errMsg, uri: activeUri });
+          onQrValidated?.({ valid: false, reason: errMsg, uri: selectedUri });
         }
       });
 
     return () => {
       active = false;
     };
-  }, [activeUri]);
+  }, [selectedUri, includeAmountInQr, hasAnyValidVpaUri, onQrValidated]);
 
-  if (!activeUri) return null;
+  if (!hasAnyValidVpaUri) return null;
 
   return (
     <div className="rounded-xl border border-white/[0.08] bg-[#0A0A0C] p-3">
@@ -108,14 +140,19 @@ export function UpiQrCard({
       {!validation.valid ? (
         <div className="flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2.5 text-[11px] text-[#EF4444]">
           <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>QR blocked: {validation.reason}</span>
+          <span>{validation.reason}</span>
         </div>
       ) : (
         <div className="flex flex-col items-center">
           {qrDataUrl && (
             <img
+              key={selectedUri}
               src={qrDataUrl}
-              alt={`Validated UPI QR for ${formatRupees(settlePaise)}`}
+              alt={
+                includeAmountInQr
+                  ? `Validated UPI QR for ${formatRupees(settlePaise)}`
+                  : 'Validated VPA Only UPI QR'
+              }
               className="h-36 w-36 rounded-lg bg-white p-1.5"
             />
           )}
