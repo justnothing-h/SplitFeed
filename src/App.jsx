@@ -1292,32 +1292,47 @@ export default function App() {
                   aria-label="Balances"
                   className="grid grid-cols-3 gap-2 px-3 pt-3 sm:gap-3 sm:px-4"
                 >
-                  <div className="ambient-card-neutral min-w-0 rounded-2xl p-2.5 sm:p-3.5">
-                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
-                      SPEND
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('insights')}
+                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
+                    title="View category insights"
+                  >
+                    <span className="block text-[10.5px] font-medium text-zinc-400">
+                      Your Spend
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-white sm:text-[15px]">
+                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-white sm:text-[16px]">
                       {formatRupees(ledgerSummary.myTrueSpendPaise)}
                     </p>
-                  </div>
+                  </button>
 
-                  <div className="ambient-card-lime min-w-0 rounded-2xl p-2.5 sm:p-3.5">
-                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
-                      RECEIVE
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('insights')}
+                    className="ambient-card-lime brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
+                    title="View who owes you"
+                  >
+                    <span className="block text-[10.5px] font-medium text-zinc-400">
+                      Owed to You
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-[#A3E635] sm:text-[15px]">
+                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-[#A3E635] sm:text-[16px]">
                       +{formatRupees(ledgerSummary.totalToReceivePaise)}
                     </p>
-                  </div>
+                  </button>
 
-                  <div className="ambient-card-red min-w-0 rounded-2xl p-2.5 sm:p-3.5">
-                    <span className="block font-mono-num text-[9px] uppercase tracking-wider text-zinc-500">
-                      PAY
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('insights')}
+                    className="ambient-card-red brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
+                    title="View who you owe"
+                  >
+                    <span className="block text-[10.5px] font-medium text-zinc-400">
+                      You Owe
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[13px] font-semibold text-[#EF4444] sm:text-[15px]">
+                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-[#EF4444] sm:text-[16px]">
                       -{formatRupees(ledgerSummary.totalToPayPaise)}
                     </p>
-                  </div>
+                  </button>
                 </section>
 
                 {/* Responsive Filter Pills + Search (stacks cleanly on narrow phones, single row on sm+) */}
@@ -1373,17 +1388,30 @@ export default function App() {
                 <section aria-label="Expense Feed" className="mt-3 space-y-4 px-3 sm:px-4">
                   {groupedFeed.length === 0 ? (
                     <div className="brutal-card rounded-2xl p-8 text-center">
-                      <p className="font-pixel text-xs text-zinc-400">EMPTY</p>
+                      <p className="text-sm font-semibold text-zinc-200">
+                        No expenses yet
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500">
+                        Log a solo spend or split a bill with friends to see it here.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => openNewExpense(null)}
+                        className="brutal-btn mt-4 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-[#0A0A0C] hover:opacity-90"
+                      >
+                        <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        <span>Add Expense</span>
+                      </button>
                     </div>
                   ) : (
                     groupedFeed.map((group) => (
                       <div key={group.date} className="space-y-2">
-                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1 backdrop-blur lg:top-0">
-                          <span className="font-pixel text-[13px] text-zinc-200">
+                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1.5 backdrop-blur lg:top-0">
+                          <span className="font-display text-xs font-semibold text-zinc-300">
                             {formatDateShort(group.date)}
                           </span>
                           <span className="font-mono-num text-[11px] text-zinc-500">
-                            {formatRupees(group.dayTrueSpendPaise)}
+                            Spend {formatRupees(group.dayTrueSpendPaise)}
                           </span>
                         </div>
 
@@ -1418,23 +1446,23 @@ export default function App() {
               /* Friends Directory Tab — 1-col on mobile, 2-col grid on tablet+ */
               <section className="space-y-3 p-3 sm:p-4">
                 <div className="flex items-center justify-between px-1">
-                  <h2 className="font-pixel text-xs text-zinc-300">
+                  <h2 className="font-display text-sm font-semibold text-zinc-200">
                     Friends ({friends.length})
                   </h2>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setEditProfileOpen(true)}
-                      className="text-xs font-medium text-zinc-400 hover:text-white"
+                      className="rounded-full border border-white/[0.08] px-3 py-1 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white"
                     >
                       My Profile
                     </button>
                     <button
                       type="button"
                       onClick={() => setAddFriendOpen(true)}
-                      className="text-xs font-medium text-zinc-300 hover:text-white"
+                      className="rounded-full bg-white px-3 py-1 text-xs font-bold text-[#0A0A0C] hover:opacity-90"
                     >
-                      + Add
+                      + Add Friend
                     </button>
                   </div>
                 </div>
@@ -1482,18 +1510,29 @@ export default function App() {
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              <span
-                                className={`font-mono-num text-xs font-semibold ${
-                                  s.netPaise > 0
-                                    ? 'text-[#A3E635]'
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-right">
+                                <span
+                                  className={`block font-mono-num text-xs font-bold ${
+                                    s.netPaise > 0
+                                      ? 'text-[#A3E635]'
+                                      : s.netPaise < 0
+                                        ? 'text-[#EF4444]'
+                                        : 'text-zinc-400'
+                                  }`}
+                                >
+                                  {s.netPaise === 0
+                                    ? '₹0'
+                                    : formatRupees(s.netPaise, { signed: true })}
+                                </span>
+                                <span className="block font-mono-num text-[9.5px] text-zinc-500">
+                                  {s.netPaise > 0
+                                    ? 'Owes you'
                                     : s.netPaise < 0
-                                      ? 'text-[#EF4444]'
-                                      : 'text-zinc-500'
-                                }`}
-                              >
-                                {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
-                              </span>
+                                      ? 'You owe'
+                                      : 'Settled'}
+                                </span>
+                              </div>
                               <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
                             </div>
                           </button>
@@ -1519,38 +1558,40 @@ export default function App() {
           {/* Bottom Docked Navigation (Phones & Tablets < lg; hidden on Desktop) */}
           <nav
             aria-label="Primary Navigation"
-            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-4 pt-2.5 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
+            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-4 pt-2 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
           >
             <button
               type="button"
               onClick={() => setActiveTab('feed')}
-              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
                 activeTab === 'feed'
                   ? 'bg-[#1D1E22] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
-              aria-label="Home"
+              aria-label="Feed"
             >
-              <Home className="h-5 w-5" />
+              <Home className="h-4.5 w-4.5" />
+              <span className="text-[10px] font-medium leading-none">Feed</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('insights')}
-              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
                 activeTab === 'insights'
                   ? 'bg-[#1D1E22] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
               aria-label="Insights"
             >
-              <BarChart3 className="h-5 w-5" />
+              <BarChart3 className="h-4.5 w-4.5" />
+              <span className="text-[10px] font-medium leading-none">Insights</span>
             </button>
 
             <button
               type="button"
               onClick={() => openNewExpense(null)}
-              className="brutal-btn flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0A0A0C] transition-transform"
+              className="brutal-btn flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#0A0A0C] shadow-lg transition-transform"
               aria-label="Log Expense"
               title="Log Expense"
             >
@@ -1560,14 +1601,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('friends')}
-              className={`flex h-10 w-14 items-center justify-center rounded-full transition-colors ${
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
                 activeTab === 'friends'
                   ? 'bg-[#1D1E22] text-white'
                   : 'text-zinc-500 hover:text-zinc-200'
               }`}
               aria-label="Friends"
             >
-              <Users className="h-5 w-5" />
+              <Users className="h-4.5 w-4.5" />
+              <span className="text-[10px] font-medium leading-none">Friends</span>
             </button>
           </nav>
         </div>
