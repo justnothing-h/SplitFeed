@@ -1,0 +1,341 @@
+import { describe, it, expect, vi } from 'vitest';
+import {
+  PAYMENT_STATUS,
+  isValidUpiId,
+  generateTransactionRef,
+  buildUpiDeepLink,
+  buildUpiAppHandoffUri,
+  validateQrPayload,
+  maskUpiId,
+  maskUpiUriForLogs,
+  createUpiDiagnosticEntry,
+  initiateUpiHandoff,
+  verifyPaymentStatus,
+} from './upiPayment.js';
+import { evaluateSettlementGate } from './analytics.js';
+import { computeLedgerSummary } from './ledger.js';
+
+describe('SplitFeed Hardened UPI Payment & Verification Suite (12 Cases)', () => {
+  it('1. accepts valid Indian UPI VPAs', () => {
+    expect(isValidUpiId('harshit@okaxis')).toBe(true);
+    expect(isValidUpiId('9811042108@ybl')).toBe(true);
+    expect(isValidUpiId('amit.kumar-01@okhdfcbank')).toBe(true);
+  });
+
+  it('2. rejects invalid or malformed UPI VPAs', () => {
+    expect(isValidUpiId('')).toBe(false);
+    expect(isValidUpiId('no-at-symbol')).toBe(false);
+    expect(isValidUpiId('a@okaxis')).toBe(false); // local part < 2 chars
+    expect(isValidUpiId('amit..kumar@okaxis')).toBe(false);
+    expect(isValidUpiId('.amit@okaxis')).toBe(false);
+    expect(isValidUpiId('amit@okaxis.')).toBe(false);
+  });
+
+  it('3. enforces strict integer-paise amount validation and rejects bad amounts', () => {
+    const valid = buildUpiDeepLink({
+      upiId: 'amit@okaxis',
+      payeeName: 'Amit',
+      amountPaise: 25050,
+      txRef: 'SF123456',
+    });
+    expect(valid).toContain('am=250.50');
+
+    expect(
+      buildUpiDeepLink({ upiId: 'amit@okaxis', payeeName: 'Amit', amountPaise: 0 })
+    ).toBe('');
+    expect(
+      buildUpiDeepLink({ upiId: 'amit@okaxis', payeeName: 'Amit', amountPaise: -100 })
+    ).toBe('');
+    expect(
+      buildUpiDeepLink({ upiId: 'amit@okaxis', payeeName: 'Amit', amountPaise: 12.34 })
+    ).toBe('');
+    expect(
+      buildUpiDeepLink({ upiId: 'amit@okaxis', payeeName: 'Amit', amountPaise: 10000001 })
+    ).toBe('');
+  });
+
+  it('4. validates QR payload against generated UPI URI and catches mismatches/duplicates', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'amit@okaxis',
+      payeeName: 'Amit Kumar',
+      amountPaise: 15000,
+      txRef: 'SFTEST9988',
+      note: 'Dinner settle',
+    });
+    expect(validateQrPayload(uri, uri)).toEqual(
+      expect.objectContaining({ valid: true, reason: '' })
+    );
+
+    // Mismatch against generated URI must fail
+    const tampered = uri.replace('150.00', '1500.00');
+    expect(validateQrPayload(tampered, uri).valid).toBe(false);
+
+    // Duplicate query parameters must fail
+    const duplicated = `${uri}&am=10.00`;
+    expect(validateQrPayload(duplicated, duplicated).valid).toBe(false);
+  });
+
+  it('5. applies strict percent-encoding without duplicate or malformed params', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'amit@okaxis',
+      payeeName: 'Amit & Kumar',
+      amountPaise: 10000,
+      txRef: 'SFREF001',
+      note: 'Trip? Cab & Chai',
+    });
+    expect(uri.startsWith('upi://pay?')).toBe(true);
+    expect(uri).toContain('pn=Amit%20Kumar');
+    expect(uri).toContain('tn=Trip%20Cab%20Chai');
+    expect(uri).not.toContain('+');
+    expect(uri).toContain('cu=INR');
+    expect(uri).toContain('tr=SFREF001');
+  });
+
+  it('6. generates unique alphanumeric transaction references (<= 35 chars)', () => {
+    const seen = new Set();
+    for (let i = 0; i < 50; i += 1) {
+      const ref = generateTransactionRef('SF');
+      expect(ref).toMatch(/^[A-Z0-9]{8,35}$/);
+      expect(seen.has(ref)).toBe(false);
+      seen.add(ref);
+    }
+  });
+
+  it('7. executes PhonePe handoff in PENDING state (never auto-marks SUCCESS)', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'amit@ybl',
+      payeeName: 'Amit',
+      amountPaise: 5000,
+      txRef: 'SFPHONEPE1',
+    });
+    const opened = [];
+    const res = initiateUpiHandoff({
+      appId: 'phonepe',
+      standardUri: uri,
+      onOpenUri: (target) => opened.push(target),
+    });
+
+    expect(res.launched).toBe(true);
+    expect(res.status).toBe(PAYMENT_STATUS.PENDING);
+    expect(res.handoffUri.startsWith('phonepe://pay?')).toBe(true);
+    expect(opened).toEqual([res.handoffUri]);
+    res.cancelMonitor?.();
+  });
+
+  it('8. builds handoffs for GPay, Paytm, BHIM, and generic UPI gracefully', () => {
+    const uri = buildUpiDeepLink({
+      upiId: 'amit@okicici',
+      payeeName: 'Amit',
+      amountPaise: 7500,
+      txRef: 'SFMULTI01',
+    });
+    expect(buildUpiAppHandoffUri('gpay', uri).startsWith('tez://upi/pay?')).toBe(true);
+    expect(buildUpiAppHandoffUri('paytm', uri).startsWith('paytmmp://pay?')).toBe(true);
+    expect(buildUpiAppHandoffUri('bhim', uri).startsWith('bhim://upi/pay?')).toBe(true);
+    expect(buildUpiAppHandoffUri('generic', uri).startsWith('upi://pay?')).toBe(true);
+    expect(buildUpiAppHandoffUri('phonepe', 'invalid')).toBe('');
+  });
+
+  it('9. handles FAILED PSP/security decline responses safely and blocks settlement', async () => {
+    const verifyRes = await verifyPaymentStatus({
+      txRef: 'SFFAIL01',
+      expectedPaise: 12000,
+      upiId: 'amit@ybl',
+      verifierFn: async () => ({
+        txRef: 'SFFAIL01',
+        status: PAYMENT_STATUS.FAILED,
+        verified: false,
+        amountPaise: 12000,
+        reason: 'PhonePe risk control: Security Reason decline post-PIN',
+      }),
+    });
+
+    expect(verifyRes.status).toBe(PAYMENT_STATUS.FAILED);
+    expect(verifyRes.verified).toBe(false);
+
+    const gate = evaluateSettlementGate({
+      method: 'upi',
+      netPaise: -12000,
+      settlePaise: 12000,
+      upiId: 'amit@ybl',
+      paymentStatus: verifyRes.status,
+      providerVerified: verifyRes.verified,
+    });
+    expect(gate.allowed).toBe(false);
+
+    // Ensure diagnostic log masks sensitive VPA & strips forbidden credentials
+    const diag = createUpiDiagnosticEntry({
+      stage: 'PAYMENT_FAILED',
+      status: verifyRes.status,
+      txRef: 'SFFAIL01',
+      upiId: 'amitsharma@ybl',
+      uri: 'upi://pay?pa=amitsharma%40ybl&am=120.00',
+      reason: verifyRes.reason,
+      extra: { pin: '123456', otp: '9988' },
+    });
+    expect(diag.maskedVpa).toBe('am***ma@ybl');
+    expect(diag.maskedUri).not.toContain('amitsharma');
+    expect(diag.pin).toBe('[REDACTED]');
+    expect(diag.otp).toBe('[REDACTED]');
+    expect(maskUpiId('harshit@okaxis')).toBe('ha***it@okaxis');
+    expect(maskUpiUriForLogs('upi://pay?pa=harshit%40okaxis&am=10.00')).not.toContain('harshit');
+  });
+
+  it('10. verifies SUCCESS only via trusted server confirmation (never unverified client)', async () => {
+    // Unconfigured client without server verifier stays PENDING
+    const unverified = await verifyPaymentStatus({
+      txRef: 'SFPEND01',
+      expectedPaise: 9000,
+      upiId: 'amit@okaxis',
+    });
+    expect(unverified.status).toBe(PAYMENT_STATUS.PENDING);
+    expect(unverified.verified).toBe(false);
+
+    // Trusted server response marks SUCCESS with UTR
+    const serverOk = await verifyPaymentStatus({
+      txRef: 'SFOK0001',
+      expectedPaise: 9000,
+      upiId: 'amit@okaxis',
+      verifierFn: vi.fn(async ({ txRef, expectedPaise }) => ({
+        txRef,
+        status: PAYMENT_STATUS.SUCCESS,
+        verified: true,
+        amountPaise: expectedPaise,
+        utr: '432910094812',
+      })),
+    });
+    expect(serverOk.status).toBe(PAYMENT_STATUS.SUCCESS);
+    expect(serverOk.verified).toBe(true);
+    expect(serverOk.utr).toBe('432910094812');
+
+    // Amount tampering from server mismatch must NOT verify
+    const tamperedServer = await verifyPaymentStatus({
+      txRef: 'SFOK0001',
+      expectedPaise: 9000,
+      upiId: 'amit@okaxis',
+      verifierFn: async () => ({
+        txRef: 'SFOK0001',
+        status: PAYMENT_STATUS.SUCCESS,
+        verified: true,
+        amountPaise: 100, // wrong paise
+      }),
+    });
+    expect(tamperedServer.status).toBe(PAYMENT_STATUS.PENDING);
+    expect(tamperedServer.verified).toBe(false);
+  });
+
+  it('11. supports Partial settlement once payment is verified SUCCESS or DEMO_PAYMENT', async () => {
+    const friends = [{ id: 'amit', name: 'Amit' }];
+    const expenses = [
+      {
+        id: 'e1',
+        title: 'Dinner',
+        category: 'FOOD',
+        type: 'split',
+        date: '2026-12-01',
+        paidBy: 'amit',
+        totalPaise: 100000, // ₹1000
+        splits: [
+          { memberId: 'you', amountPaise: 50000 },
+          { memberId: 'amit', amountPaise: 50000 },
+        ],
+      },
+    ];
+
+    // Partial ₹200 of ₹500 owed via verified SUCCESS
+    const gate = evaluateSettlementGate({
+      method: 'upi',
+      netPaise: -50000,
+      settlePaise: 20000,
+      upiId: 'amit@okaxis',
+      paymentStatus: PAYMENT_STATUS.SUCCESS,
+      providerVerified: true,
+    });
+    expect(gate.allowed).toBe(true);
+
+    const afterPartial = computeLedgerSummary(friends, [
+      ...expenses,
+      {
+        id: 's1',
+        type: 'settlement',
+        paidBy: 'you',
+        recipientId: 'amit',
+        totalPaise: 20000,
+        splits: [],
+      },
+    ]);
+    expect(afterPartial.byFriend.amit.netPaise).toBe(-30000);
+  });
+
+  it('12. completes Full settlement to ₹0 and allows explicit DEMO_PAYMENT only in demo mode', async () => {
+    const demoBlockedInProd = await verifyPaymentStatus({
+      txRef: 'SFDEMO01',
+      expectedPaise: 30000,
+      upiId: 'amit@okaxis',
+      isDemoMode: false,
+      simulateDemo: true,
+    });
+    expect(demoBlockedInProd.status).toBe(PAYMENT_STATUS.PENDING);
+
+    const demoAllowedOffline = await verifyPaymentStatus({
+      txRef: 'SFDEMO01',
+      expectedPaise: 30000,
+      upiId: 'amit@okaxis',
+      isDemoMode: true,
+      simulateDemo: true,
+    });
+    expect(demoAllowedOffline.status).toBe(PAYMENT_STATUS.DEMO_PAYMENT);
+    expect(demoAllowedOffline.verified).toBe(false);
+
+    // DEMO_PAYMENT blocked if allowDemoPayment=false (cloud mode)
+    expect(
+      evaluateSettlementGate({
+        method: 'upi',
+        netPaise: -30000,
+        settlePaise: 30000,
+        upiId: 'amit@okaxis',
+        paymentStatus: PAYMENT_STATUS.DEMO_PAYMENT,
+        providerVerified: false,
+        allowDemoPayment: false,
+      }).allowed
+    ).toBe(false);
+
+    // Full settlement via DEMO_PAYMENT in offline demo mode clears balance to ₹0
+    expect(
+      evaluateSettlementGate({
+        method: 'upi',
+        netPaise: -30000,
+        settlePaise: 30000,
+        upiId: 'amit@okaxis',
+        paymentStatus: PAYMENT_STATUS.DEMO_PAYMENT,
+        providerVerified: false,
+        allowDemoPayment: true,
+      }).allowed
+    ).toBe(true);
+
+    const afterFull = computeLedgerSummary(
+      [{ id: 'amit', name: 'Amit' }],
+      [
+        {
+          id: 'e1',
+          type: 'split',
+          paidBy: 'amit',
+          totalPaise: 60000,
+          splits: [
+            { memberId: 'you', amountPaise: 30000 },
+            { memberId: 'amit', amountPaise: 30000 },
+          ],
+        },
+        {
+          id: 's1',
+          type: 'settlement',
+          paidBy: 'you',
+          recipientId: 'amit',
+          totalPaise: 30000,
+          splits: [],
+        },
+      ]
+    );
+    expect(afterFull.byFriend.amit.netPaise).toBe(0);
+  });
+});

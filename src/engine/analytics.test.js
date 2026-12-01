@@ -160,25 +160,39 @@ describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
       }).allowed
     ).toBe(true);
 
-    // UPI blocked until explicitly confirmed successful
+    // UPI blocked while PENDING or without trusted server verification
     expect(
       evaluateSettlementGate({
         method: 'upi',
         netPaise: -5000,
         settlePaise: 5000,
         upiId: 'amit@okaxis',
-        upiConfirmed: false,
+        paymentStatus: 'PENDING',
+        providerVerified: false,
       }).allowed
     ).toBe(false);
 
-    // UPI allowed once valid VPA + explicit confirmation provided
+    // UPI blocked even if client claims SUCCESS without server verification
     expect(
       evaluateSettlementGate({
         method: 'upi',
         netPaise: -5000,
         settlePaise: 5000,
         upiId: 'amit@okaxis',
-        upiConfirmed: true,
+        paymentStatus: 'SUCCESS',
+        providerVerified: false,
+      }).allowed
+    ).toBe(false);
+
+    // UPI allowed once valid VPA + trusted server verification succeeds
+    expect(
+      evaluateSettlementGate({
+        method: 'upi',
+        netPaise: -5000,
+        settlePaise: 5000,
+        upiId: 'amit@okaxis',
+        paymentStatus: 'SUCCESS',
+        providerVerified: true,
       }).allowed
     ).toBe(true);
   });
