@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   Handshake,
@@ -31,6 +31,7 @@ import {
   maskUpiUriForLogs,
   initiateUpiHandoff,
   verifyPaymentStatus,
+  startPaymentStatusPolling,
   createUpiDiagnosticEntry,
 } from '../engine/upiPayment.js';
 
@@ -98,6 +99,8 @@ export function SettleUpModal({
   const [upiSavedFlash, setUpiSavedFlash] = useState(false);
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [diagnosticLogs, setDiagnosticLogs] = useState([]);
+  const [autoPollingActive, setAutoPollingActive] = useState(false);
+  const autoSettledRef = useRef(false);
 
   const appendLog = useCallback((entry) => {
     setDiagnosticLogs((prev) => [entry, ...prev].slice(0, 12));
@@ -106,6 +109,7 @@ export function SettleUpModal({
   useEffect(() => {
     if (!isOpen || !friend) return;
     const freshRef = generateTransactionRef('SF');
+    autoSettledRef.current = false;
     setAmountInput(paiseToInputString(absNetPaise));
     setMethod('upi');
     const initialVpa = youOweFriend
@@ -193,6 +197,99 @@ export function SettleUpModal({
     },
     [appendLog, txRef, upiId]
   );
+
+  // Automatic server-verified settlement poller while QR / UPI payment is PENDING
+  useEffect(() => {
+    if (
+      !isOpen ||
+      !friend ||
+      method !== 'upi' ||
+      !hasValidUpi ||
+      !isValidAmount ||
+      !PAYMENT_VERIFY_URL ||
+      paymentStatus !== PAYMENT_STATUS.PENDING
+    ) {
+      setAutoPollingActive(false);
+      return () => {};
+    }
+
+    const poller = startPaymentStatusPolling({
+      txRef,
+      expectedPaise: settlePaise,
+      upiId,
+      verifyUrl: PAYMENT_VERIFY_URL,
+      isDemoMode: !isCloudActive,
+      intervalMs: 4000,
+      maxAttempts: 45,
+      onVerifiedSuccess: (res) => {
+        if (autoSettledRef.current) return;
+        autoSettledRef.current = true;
+        setAutoPollingActive(false);
+        setPaymentStatus(PAYMENT_STATUS.SUCCESS);
+        setProviderVerified(true);
+        setUtrRef(res.utr || '');
+        setStatusReason('Server webhook confirmed payment receipt — settling automatically.');
+        appendLog(
+          createUpiDiagnosticEntry({
+            stage: 'AUTO_SETTLED',
+            status: PAYMENT_STATUS.SUCCESS,
+            txRef,
+            upiId,
+            message: `Auto-settled after verified webhook receipt (UTR ${res.utr || 'N/A'}).`,
+          })
+        );
+        onConfirmSettle({
+          friend,
+          netPaise,
+          settlePaise,
+          method: 'upi',
+          upiId: upiId.trim(),
+          paymentStatus: PAYMENT_STATUS.SUCCESS,
+          providerVerified: true,
+          allowDemoPayment: !isCloudActive,
+          cashConfirmed: false,
+          txRef,
+          upiRef: res.utr || '',
+        });
+      },
+      onFailed: (res) => {
+        setAutoPollingActive(false);
+        setPaymentStatus(PAYMENT_STATUS.FAILED);
+        setProviderVerified(false);
+        setStatusReason(res.reason || 'Payment declined by PSP / bank risk control.');
+        appendLog(
+          createUpiDiagnosticEntry({
+            stage: 'POLL_FAILED',
+            status: PAYMENT_STATUS.FAILED,
+            txRef,
+            upiId,
+            message: 'Auto-settlement halted due to FAILED server status.',
+            reason: res.reason,
+          })
+        );
+      },
+    });
+
+    setAutoPollingActive(poller.active);
+    return () => {
+      poller.stop();
+      setAutoPollingActive(false);
+    };
+  }, [
+    isOpen,
+    friend,
+    netPaise,
+    method,
+    hasValidUpi,
+    isValidAmount,
+    settlePaise,
+    txRef,
+    upiId,
+    paymentStatus,
+    isCloudActive,
+    appendLog,
+    onConfirmSettle,
+  ]);
 
   if (!isOpen || !friend || absNetPaise === 0) return null;
 
@@ -708,11 +805,21 @@ export function SettleUpModal({
                       <span className="font-mono-num text-[9.5px] opacity-75">
                         {providerVerified
                           ? 'Server Verified'
-                          : isCloudActive
-                            ? 'Awaiting PSP Webhook'
-                            : 'Local / Demo'}
+                          : autoPollingActive
+                            ? 'Listening for Webhook...'
+                            : isCloudActive
+                              ? 'Awaiting PSP Webhook'
+                              : 'Local / Demo'}
                       </span>
                     </div>
+
+                    {!PAYMENT_VERIFY_URL && paymentStatus === PAYMENT_STATUS.PENDING && (
+                      <p className="text-[10.5px] leading-relaxed text-zinc-400">
+                        {autoPollingActive
+                          ? 'Polling PSP verification endpoint automatically...'
+                          : 'Automatic QR settlement activates once a PSP webhook endpoint (VITE_PAYMENT_VERIFY_URL) is connected. Personal P2P QRs do not send bank callbacks to browsers.'}
+                      </p>
+                    )}
 
                     {statusReason && (
                       <p className="text-[11px] leading-relaxed opacity-90">{statusReason}</p>

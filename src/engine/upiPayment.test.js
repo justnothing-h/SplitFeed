@@ -11,6 +11,7 @@ import {
   createUpiDiagnosticEntry,
   initiateUpiHandoff,
   verifyPaymentStatus,
+  startPaymentStatusPolling,
 } from './upiPayment.js';
 import { evaluateSettlementGate } from './analytics.js';
 import { computeLedgerSummary } from './ledger.js';
@@ -337,5 +338,76 @@ describe('SplitFeed Hardened UPI Payment & Verification Suite (12 Cases)', () =>
       ]
     );
     expect(afterFull.byFriend.amit.netPaise).toBe(0);
+  });
+
+  it('13. auto-polls PENDING and auto-settles ONLY upon verified server SUCCESS, halting on FAILED', async () => {
+    vi.useFakeTimers();
+    let callCount = 0;
+    const settled = [];
+    const failed = [];
+
+    const poller = startPaymentStatusPolling({
+      txRef: 'SFPOLL01',
+      expectedPaise: 25000,
+      upiId: 'amit@okaxis',
+      intervalMs: 1000,
+      verifierFn: async ({ txRef, expectedPaise }) => {
+        callCount += 1;
+        if (callCount < 2) {
+          return { txRef, status: PAYMENT_STATUS.PENDING, verified: false };
+        }
+        return {
+          txRef,
+          status: PAYMENT_STATUS.SUCCESS,
+          verified: true,
+          amountPaise: expectedPaise,
+          utr: '433000112233',
+        };
+      },
+      onVerifiedSuccess: (res) => settled.push(res),
+      onFailed: (res) => failed.push(res),
+    });
+
+    expect(poller.active).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(settled).toHaveLength(0); // still PENDING on attempt 1
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(settled).toHaveLength(1); // auto-settled on attempt 2 after verified SUCCESS
+    expect(settled[0].utr).toBe('433000112233');
+    expect(failed).toHaveLength(0);
+
+    // Ensure FAILED status halts polling cleanly and never invokes onVerifiedSuccess
+    const settledFailCase = [];
+    const failedCase = [];
+    startPaymentStatusPolling({
+      txRef: 'SFPOLL02',
+      expectedPaise: 25000,
+      upiId: 'amit@okaxis',
+      intervalMs: 1000,
+      verifierFn: async () => ({
+        txRef: 'SFPOLL02',
+        status: PAYMENT_STATUS.FAILED,
+        verified: false,
+        reason: 'Declined due to security reason',
+      }),
+      onVerifiedSuccess: (res) => settledFailCase.push(res),
+      onFailed: (res) => failedCase.push(res),
+    });
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(settledFailCase).toHaveLength(0);
+    expect(failedCase).toHaveLength(1);
+    expect(failedCase[0].reason).toContain('security reason');
+
+    // Without server endpoint, auto-polling stays inactive (never fakes SUCCESS)
+    const noServer = startPaymentStatusPolling({
+      txRef: 'SFPOLL03',
+      expectedPaise: 25000,
+      upiId: 'amit@okaxis',
+    });
+    expect(noServer.active).toBe(false);
+
+    vi.useRealTimers();
   });
 });

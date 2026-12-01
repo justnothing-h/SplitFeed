@@ -576,3 +576,89 @@ function normalizeServerVerificationResponse(data, { txRef, expectedPaise }) {
     reason: data.reason || 'Awaiting server-side PSP webhook confirmation.',
   };
 }
+
+/**
+ * Poll a trusted verification source while QR payment is awaiting completion.
+ * Automatically resolves/fires `onVerifiedSuccess` ONLY when the server reports
+ * `status === 'SUCCESS'` and `verified === true`. Stops cleanly on FAILED or cancel.
+ */
+export function startPaymentStatusPolling({
+  txRef,
+  expectedPaise,
+  upiId,
+  verifyUrl = '',
+  verifierFn = null,
+  fetchImpl = typeof fetch === 'function' ? fetch : null,
+  isDemoMode = false,
+  intervalMs = 4000,
+  maxAttempts = 45,
+  onStatusChange,
+  onVerifiedSuccess,
+  onFailed,
+}) {
+  if (!verifierFn && !verifyUrl) {
+    return {
+      active: false,
+      stop: () => {},
+      reason: 'No server verification endpoint configured (VITE_PAYMENT_VERIFY_URL).',
+    };
+  }
+
+  let stopped = false;
+  let attempts = 0;
+  let timerId = null;
+
+  const stop = () => {
+    stopped = true;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+      timerId = null;
+    }
+  };
+
+  const tick = async () => {
+    if (stopped) return;
+    attempts += 1;
+
+    const result = await verifyPaymentStatus({
+      txRef,
+      expectedPaise,
+      upiId,
+      verifyUrl,
+      verifierFn,
+      fetchImpl,
+      isDemoMode,
+      simulateDemo: false,
+    });
+
+    if (stopped) return;
+    onStatusChange?.(result);
+
+    if (result.status === PAYMENT_STATUS.SUCCESS && result.verified === true) {
+      stop();
+      onVerifiedSuccess?.(result);
+      return;
+    }
+
+    if (result.status === PAYMENT_STATUS.FAILED) {
+      stop();
+      onFailed?.(result);
+      return;
+    }
+
+    if (attempts >= maxAttempts) {
+      stop();
+      return;
+    }
+
+    timerId = setTimeout(tick, intervalMs);
+  };
+
+  timerId = setTimeout(tick, intervalMs);
+
+  return {
+    active: true,
+    stop,
+    reason: '',
+  };
+}
