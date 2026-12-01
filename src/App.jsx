@@ -716,8 +716,11 @@ export default function App() {
     settlePaise,
     method,
     upiId = '',
-    upiConfirmed = false,
+    paymentStatus = 'PENDING',
+    providerVerified = false,
+    allowDemoPayment = false,
     cashConfirmed = false,
+    txRef = '',
     upiRef = '',
   }) => {
     if (!friend || settlePaise <= 0) return;
@@ -726,7 +729,9 @@ export default function App() {
       netPaise,
       settlePaise,
       upiId,
-      upiConfirmed,
+      paymentStatus,
+      providerVerified,
+      allowDemoPayment,
       cashConfirmed,
     });
     if (!gate.allowed) {
@@ -739,8 +744,13 @@ export default function App() {
       minute: '2-digit',
       hour12: true,
     });
-    const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
-    const refTag = upiRef ? ` • UTR ${upiRef}` : '';
+    const isDemoSettlement = method === 'upi' && paymentStatus === 'DEMO_PAYMENT';
+    const methodLabel =
+      method === 'cash' ? 'Cash' : isDemoSettlement ? 'DEMO_PAYMENT' : 'UPI';
+    const refParts = [txRef ? `Ref ${txRef}` : '', upiRef ? `UTR ${upiRef}` : '']
+      .filter(Boolean)
+      .join(' • ');
+    const refTag = refParts ? ` • ${refParts}` : '';
     const isFull = settlePaise >= Math.abs(netPaise);
 
     const settlement = {
@@ -1726,6 +1736,7 @@ export default function App() {
         friend={settleTarget?.friend || null}
         user={user}
         netPaise={settleTarget?.netPaise || 0}
+        isCloudActive={isCloudActive}
         onClose={() => setSettleTarget(null)}
         onConfirmSettle={handleConfirmSettle}
         onSaveUpi={handleSaveUpi}

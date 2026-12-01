@@ -4,6 +4,13 @@ import {
   formatRupees,
 } from './ledger.js';
 import { CATEGORIES } from '../data/demoData.js';
+import {
+  PAYMENT_STATUS,
+  isValidUpiId,
+  buildUpiDeepLink,
+} from './upiPayment.js';
+
+export { PAYMENT_STATUS, isValidUpiId, buildUpiDeepLink };
 
 /**
  * Extract sorted descending YYYY-MM month keys present in expenses.
@@ -224,38 +231,6 @@ export function generateLedgerJSON(friends, expenses, ledgerSummary) {
   );
 }
 
-const UPI_VPA_REGEX = /^[a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,}$/;
-
-/**
- * Validate standard Indian UPI VPA format (e.g. name@okaxis, 9811042108@ybl).
- */
-export function isValidUpiId(upiId) {
-  return UPI_VPA_REGEX.test(String(upiId || '').trim());
-}
-
-/**
- * Build a strict NPCI-compliant Indian UPI payment deep link (`upi://pay?...`).
- * Returns empty string if the VPA is missing/invalid or amountPaise <= 0.
- * Uses RFC-3986 `%20` encoding (not `+`) so GPay / PhonePe / Paytm parse it cleanly.
- */
-export function buildUpiDeepLink({ upiId, payeeName, amountPaise, note }) {
-  const cleanVpa = String(upiId || '').trim();
-  const safeAmount = Math.max(0, Math.round(amountPaise || 0));
-  if (!isValidUpiId(cleanVpa) || safeAmount <= 0) return '';
-
-  const amountRupees = (safeAmount / 100).toFixed(2);
-  const cleanName = String(payeeName || 'SplitFeed Friend').trim().slice(0, 48);
-  const cleanNote = String(note || 'SplitFeed Settlement').trim().slice(0, 64);
-
-  return [
-    `pa=${encodeURIComponent(cleanVpa)}`,
-    `pn=${encodeURIComponent(cleanName)}`,
-    `am=${amountRupees}`,
-    `cu=INR`,
-    `tn=${encodeURIComponent(cleanNote)}`,
-  ].join('&').replace(/^/, 'upi://pay?');
-}
-
 /**
  * Only the creditor (netPaise > 0 — the person who fronted/paid the split money)
  * can settle via Cash. Debtors (netPaise < 0) cannot self-clear via Cash.
@@ -267,17 +242,21 @@ export function canSettleCash(netPaise) {
 /**
  * Settlement verification & authorization gate:
  * - Cash settlement ownership belongs solely to the person being paid (`netPaise > 0`),
- *   and still requires explicit confirmation that cash payment is completely done.
- * - UPI / QR settlements are blocked until valid VPA exists AND payment status
- *   is explicitly confirmed as successful (`upiConfirmed === true`).
+ *   and still requires explicit confirmation that cash receipt is completely done.
+ * - UPI settlements require valid VPA AND either:
+ *   - `paymentStatus === 'SUCCESS'` with `providerVerified === true` (trusted server/PSP confirmation), OR
+ *   - `paymentStatus === 'DEMO_PAYMENT'` with `allowDemoPayment === true` (offline demo mode only).
+ * - PENDING, FAILED, and unverified client assertions are strictly blocked.
  */
 export function evaluateSettlementGate({
   method,
   netPaise,
   settlePaise,
   upiId,
-  upiConfirmed,
-  cashConfirmed,
+  paymentStatus = PAYMENT_STATUS.PENDING,
+  providerVerified = false,
+  allowDemoPayment = false,
+  cashConfirmed = false,
 }) {
   const absNet = Math.abs(netPaise || 0);
   if (absNet <= 0 || !settlePaise || settlePaise <= 0 || settlePaise > absNet) {
@@ -297,7 +276,7 @@ export function evaluateSettlementGate({
     if (!cashConfirmed) {
       return {
         allowed: false,
-        reason: 'One-tap settlement is blocked until cash receipt is confirmed as completely done.',
+        reason: 'Settlement is blocked until cash receipt is confirmed as completely done.',
       };
     }
     return { allowed: true, reason: '' };
@@ -307,16 +286,26 @@ export function evaluateSettlementGate({
     if (!isValidUpiId(upiId)) {
       return {
         allowed: false,
-        reason: 'Valid UPI ID required before settling via UPI transfer.',
+        reason: 'Valid UPI ID required before settling via UPI.',
       };
     }
-    if (!upiConfirmed) {
+    if (paymentStatus === PAYMENT_STATUS.FAILED) {
       return {
         allowed: false,
-        reason: 'One-tap settlement is blocked until UPI transfer status is confirmed successful.',
+        reason: 'Payment status is FAILED. Failed transactions cannot settle the ledger.',
       };
     }
-    return { allowed: true, reason: '' };
+    if (paymentStatus === PAYMENT_STATUS.SUCCESS && providerVerified === true) {
+      return { allowed: true, reason: '' };
+    }
+    if (paymentStatus === PAYMENT_STATUS.DEMO_PAYMENT && allowDemoPayment === true) {
+      return { allowed: true, reason: '' };
+    }
+    return {
+      allowed: false,
+      reason:
+        'Settlement is blocked until payment reaches server-verified SUCCESS (or explicit DEMO_PAYMENT in demo mode).',
+    };
   }
 
   return { allowed: false, reason: 'Unsupported settlement method.' };
