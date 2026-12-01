@@ -1,25 +1,17 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Search, Check, UserPlus, ImagePlus } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Search, Check, UserPlus, ShieldCheck } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
-import { FUNKY_AVATARS, ACCENT_COLORS } from '../data/demoData.js';
 import { searchRegisteredUsers } from '../lib/cloudAdapter.js';
-import { compressImageFile } from '../lib/avatarUpload.js';
 
 /**
- * Add Friend Modal:
- * - In Cloud Mode: searches live registered SplitFeed users first (with Google/custom profile pictures!)
- * - Fallback: create a Shadow/Local friend with optional gallery photo or SVG logo.
+ * Verified-Only Add Friend Modal:
+ * - Only registered SplitFeed users can be added (Shadow profiles disabled).
  */
 export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = false }) {
-  const fileInputRef = useRef(null);
-  const [name, setName] = useState('');
-  const [handle, setHandle] = useState('');
-  const [avatarId, setAvatarId] = useState('alien');
-  const [avatarUrl, setAvatarUrl] = useState(null);
-  const [accentColor, setAccentColor] = useState('#E4E4E7');
   const [directoryQuery, setDirectoryQuery] = useState('');
   const [directoryResults, setDirectoryResults] = useState([]);
   const [searching, setSearching] = useState(false);
+  const [addingUserId, setAddingUserId] = useState(null);
 
   useEffect(() => {
     if (!isOpen || !isCloudActive) {
@@ -46,48 +38,23 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
   if (!isOpen) return null;
 
   const handleSelectRegistered = async (userRow) => {
-    if (userRow.alreadyAdded) return;
-    await onAddFriend({
-      id: `friend-${Date.now()}`,
-      name: userRow.displayName,
-      handle: userRow.contactHint || userRow.handle,
-      avatarId: userRow.avatarId,
-      avatarUrl: userRow.avatarUrl || null,
-      accentColor: userRow.accentColor,
-      linkedUserId: userRow.userId,
-    });
-    setDirectoryQuery('');
-    onClose();
-  };
-
-  const handleFriendPhoto = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    if (userRow.alreadyAdded || addingUserId) return;
+    setAddingUserId(userRow.userId);
     try {
-      const { dataUrl } = await compressImageFile(file, 160, 0.8);
-      setAvatarUrl(dataUrl);
-    } catch {
-      // Ignore invalid image
+      await onAddFriend({
+        id: `friend-${Date.now()}`,
+        name: userRow.displayName,
+        handle: userRow.contactHint || userRow.handle,
+        avatarId: userRow.avatarId,
+        avatarUrl: userRow.avatarUrl || null,
+        accentColor: userRow.accentColor,
+        linkedUserId: userRow.userId,
+      });
+      setDirectoryQuery('');
+      onClose();
     } finally {
-      if (fileInputRef.current) fileInputRef.current.value = '';
+      setAddingUserId(null);
     }
-  };
-
-  const handleSubmitShadow = async (e) => {
-    e.preventDefault();
-    if (!name.trim()) return;
-    await onAddFriend({
-      id: `friend-${Date.now()}`,
-      name: name.trim(),
-      handle: handle.trim() || `@${name.trim().toLowerCase().replace(/\s+/g, '')}`,
-      avatarId,
-      avatarUrl,
-      accentColor,
-    });
-    setName('');
-    setHandle('');
-    setAvatarUrl(null);
-    onClose();
   };
 
   return (
@@ -96,7 +63,7 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
         <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
             <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-              {isCloudActive ? 'VERIFIED DIRECTORY OR SHADOW' : 'NEW FRIEND'}
+              VERIFIED USERS ONLY
             </span>
             <h2 className="font-display text-lg font-bold text-white">+ Add Friend</h2>
           </div>
@@ -104,14 +71,24 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
             type="button"
             onClick={onClose}
             className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+            aria-label="Close add friend modal"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        {/* Live Registered Users Directory (Cloud Mode) */}
-        {isCloudActive && (
-          <div className="mt-4 space-y-2.5 border-b border-white/[0.06] pb-4">
+        {!isCloudActive ? (
+          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#141518] p-4 text-center">
+            <ShieldCheck className="mx-auto h-6 w-6 text-zinc-400" />
+            <p className="mt-2 text-xs font-medium text-white">
+              Verified Cloud Account Required
+            </p>
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Only registered SplitFeed users can be added as friends (shadow profiles are disabled). Switch to Cloud Mode and sign in to add registered friends.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
               <input
@@ -120,31 +97,36 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
                 onChange={(e) => setDirectoryQuery(e.target.value)}
                 placeholder="Search registered friends by name, @handle, email..."
                 autoFocus
-                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] py-2 pl-8 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] py-2.5 pl-8 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
               />
             </div>
 
-            <div className="max-h-44 space-y-1.5 overflow-y-auto">
+            <div className="max-h-72 space-y-1.5 overflow-y-auto">
               {searching ? (
-                <p className="py-2 text-center font-mono-num text-[10px] text-zinc-500">
-                  SEARCHING...
+                <p className="py-6 text-center font-mono-num text-[10px] text-zinc-500">
+                  SEARCHING REGISTERED DIRECTORY...
                 </p>
               ) : directoryResults.length === 0 ? (
-                <p className="py-2 text-center text-[11px] text-zinc-500">
-                  No registered user matched. Add them as a Shadow Profile below.
-                </p>
+                <div className="rounded-xl border border-dashed border-white/[0.08] p-5 text-center">
+                  <p className="text-xs font-medium text-zinc-300">
+                    No registered SplitFeed user matched.
+                  </p>
+                  <p className="mt-1 text-[11px] text-zinc-500">
+                    Only signed-up users can be added. Ask your friend to register first.
+                  </p>
+                </div>
               ) : (
                 directoryResults.map((u) => (
                   <div
                     key={u.userId}
-                    className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#141518] px-3 py-2"
+                    className="flex items-center justify-between rounded-xl border border-white/[0.06] bg-[#141518] px-3 py-2.5"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex min-w-0 items-center gap-2.5">
                       <FunkyLogo
                         avatarId={u.avatarId}
                         avatarUrl={u.avatarUrl}
                         accentColor={u.accentColor}
-                        size={30}
+                        size={32}
                       />
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-white">
@@ -158,18 +140,20 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
 
                     <button
                       type="button"
-                      disabled={u.alreadyAdded}
+                      disabled={u.alreadyAdded || addingUserId === u.userId}
                       onClick={() => handleSelectRegistered(u)}
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 font-mono-num text-[10px] font-bold ${
+                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 font-mono-num text-[10px] font-bold ${
                         u.alreadyAdded
                           ? 'bg-white/[0.05] text-zinc-500'
-                          : 'bg-white text-[#0A0A0C] hover:opacity-90'
+                          : 'bg-white text-[#0A0A0C] hover:opacity-90 disabled:opacity-50'
                       }`}
                     >
                       {u.alreadyAdded ? (
                         <>
                           <Check className="h-3 w-3" /> ADDED
                         </>
+                      ) : addingUserId === u.userId ? (
+                        <span>ADDING...</span>
                       ) : (
                         <>
                           <UserPlus className="h-3 w-3" /> ADD
@@ -182,122 +166,6 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
             </div>
           </div>
         )}
-
-        {/* Shadow / Local Friend Form */}
-        <form onSubmit={handleSubmitShadow} className="mt-4 space-y-3.5">
-          {isCloudActive && (
-            <p className="font-mono-num text-[10px] uppercase tracking-wider text-zinc-500">
-              OR CREATE SHADOW PROFILE
-            </p>
-          )}
-
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                NAME *
-              </label>
-              <input
-                type="text"
-                placeholder="Rohan"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                required
-                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                PHONE, EMAIL OR @HANDLE
-              </label>
-              <input
-                type="text"
-                placeholder="9876543210 or email"
-                value={handle}
-                onChange={(e) => setHandle(e.target.value)}
-                className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <FunkyLogo
-                avatarId={avatarId}
-                avatarUrl={avatarUrl}
-                accentColor={accentColor}
-                size={34}
-              />
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                onChange={handleFriendPhoto}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 font-mono-num text-[10px] text-zinc-200 hover:border-white/30"
-              >
-                <ImagePlus className="h-3 w-3" />
-                <span>{avatarUrl ? 'CHANGE PHOTO' : 'GALLERY PHOTO'}</span>
-              </button>
-              {avatarUrl && (
-                <button
-                  type="button"
-                  onClick={() => setAvatarUrl(null)}
-                  className="font-mono-num text-[10px] text-zinc-400 hover:text-white"
-                >
-                  SVG
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-4 gap-2">
-            {FUNKY_AVATARS.map((av) => (
-              <button
-                key={av.id}
-                type="button"
-                onClick={() => {
-                  setAvatarId(av.id);
-                  setAvatarUrl(null);
-                }}
-                className={`flex flex-col items-center gap-1 rounded-xl border p-1.5 transition-colors ${
-                  !avatarUrl && avatarId === av.id
-                    ? 'border-white bg-white/[0.06]'
-                    : 'border-white/[0.06] bg-[#141518]'
-                }`}
-              >
-                <FunkyLogo avatarId={av.id} accentColor={accentColor} size={26} />
-                <span className="font-mono-num text-[8.5px] text-zinc-400">{av.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {ACCENT_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                onClick={() => setAccentColor(color)}
-                className={`h-6 w-6 rounded-full border-2 transition-transform ${
-                  accentColor === color ? 'scale-110 border-white' : 'border-transparent'
-                }`}
-                style={{ backgroundColor: color }}
-                aria-label={`Select color ${color}`}
-              />
-            ))}
-          </div>
-
-          <button
-            type="submit"
-            disabled={!name.trim()}
-            className="brutal-btn w-full rounded-xl bg-white py-2.5 font-display text-xs font-bold uppercase tracking-wider text-[#0A0A0C] disabled:opacity-40"
-          >
-            Add Friend
-          </button>
-        </form>
       </div>
     </div>
   );

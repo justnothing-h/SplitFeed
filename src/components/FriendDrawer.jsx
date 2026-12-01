@@ -1,5 +1,5 @@
-import React from 'react';
-import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus, Smartphone } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { X, Handshake, ArrowDownLeft, ArrowUpRight, Plus, Smartphone, Trash2 } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
@@ -18,10 +18,17 @@ export function FriendDrawer({
   friendsMap,
   onClose,
   onSettleUp,
+  onRemoveFriend,
   onLogWithFriend,
   onEditExpense,
   onDeleteExpense,
 }) {
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  useEffect(() => {
+    setConfirmRemove(false);
+  }, [friend?.id]);
+
   if (!friend) return null;
 
   const net = stats?.netPaise ?? 0;
@@ -75,15 +82,54 @@ export function FriendDrawer({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-[#232736] bg-[#090A0F] p-1.5 text-slate-400 hover:text-white"
-            aria-label="Close friend ledger"
-          >
-            <X className="h-4 w-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            {onRemoveFriend && (
+              <button
+                type="button"
+                onClick={() => setConfirmRemove((prev) => !prev)}
+                className="rounded-lg border border-[#232736] bg-[#090A0F] p-1.5 text-slate-400 hover:border-[#EF4444]/50 hover:text-[#EF4444]"
+                aria-label="Remove friend"
+                title={`Remove ${friend.name}`}
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-lg border border-[#232736] bg-[#090A0F] p-1.5 text-slate-400 hover:text-white"
+              aria-label="Close friend ledger"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
         </div>
+
+        {confirmRemove && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EF4444]/30 bg-[#EF4444]/10 px-4 py-2.5">
+            <p className="text-xs text-zinc-200">
+              {net !== 0
+                ? `${friend.name} has an unsettled balance (${formatRupees(Math.abs(net))}). Remove anyway?`
+                : `Remove ${friend.name} from your friends list?`}
+            </p>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setConfirmRemove(false)}
+                className="rounded-lg border border-white/15 px-2.5 py-1 font-mono-num text-[10px] font-bold text-zinc-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => onRemoveFriend?.(friend)}
+                className="rounded-lg bg-[#EF4444] px-2.5 py-1 font-mono-num text-[10px] font-bold text-white hover:opacity-90"
+              >
+                Confirm Remove
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* 1-on-1 Ledger Math Breakdown */}
         <div className="border-b border-[#232736] bg-[#0E1017] p-4">

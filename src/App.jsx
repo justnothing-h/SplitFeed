@@ -14,6 +14,7 @@ import {
   Radio,
   BarChart3,
   Download,
+  Trash2,
 } from 'lucide-react';
 import {
   INITIAL_USER,
@@ -41,6 +42,7 @@ import {
   markAllCloudNotificationsRead,
   mapCloudNotification,
   addCloudFriend,
+  removeCloudFriend,
   saveCloudExpense,
   deleteCloudExpense,
   saveCloudMyUpiId,
@@ -823,6 +825,14 @@ export default function App() {
   };
 
   const handleAddFriend = async (newFriend) => {
+    if (!newFriend?.linkedUserId) {
+      showToast(
+        '🔒 VERIFIED USERS ONLY',
+        'Shadow profiles are disabled. Only registered SplitFeed users can be added.'
+      );
+      return;
+    }
+
     if (isCloudActive && session?.user?.id) {
       try {
         setCloudSyncing(true);
@@ -832,10 +842,8 @@ export default function App() {
         setCloudExpenses(ledger.expenses);
         triggerPulse(null, [created.id]);
         showToast(
-          created.isShadow ? '👤 SHADOW PROFILE CREATED' : '✨ FRIEND LINKED',
-          created.isShadow
-            ? `${created.name} (${created.handle}) added as Shadow Profile.`
-            : `${created.name} linked two-way in real time!`
+          '✨ FRIEND LINKED',
+          `${created.name} linked two-way in real time!`
         );
       } catch (err) {
         if (isSchemaMissingError(err)) {
@@ -847,13 +855,31 @@ export default function App() {
       } finally {
         setCloudSyncing(false);
       }
+    }
+  };
+
+  const handleRemoveFriend = async (friend) => {
+    if (!friend?.id) return;
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        await removeCloudFriend(friend.id);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+        setDrawerFriendId((prev) => (prev === friend.id ? null : prev));
+        setSettleTarget((prev) => (prev?.friend?.id === friend.id ? null : prev));
+        showToast('👋 FRIEND REMOVED', `Removed ${friend.name} from your friends list.`);
+      } catch (err) {
+        showToast('⚠️ REMOVE FAILED', err.message || 'Could not remove friend.');
+      } finally {
+        setCloudSyncing(false);
+      }
     } else {
-      setLocalFriends((prev) => [...prev, newFriend]);
-      triggerPulse(null, [newFriend.id]);
-      showToast(
-        '✨ FRIEND ADDED TO STORIES',
-        `${newFriend.name} (${newFriend.handle}) is ready for splits.`
-      );
+      setLocalFriends((prev) => prev.filter((f) => f.id !== friend.id));
+      setDrawerFriendId((prev) => (prev === friend.id ? null : prev));
+      setSettleTarget((prev) => (prev?.friend?.id === friend.id ? null : prev));
+      showToast('👋 FRIEND REMOVED', `Removed ${friend.name} from your friends list.`);
     }
   };
 
@@ -1422,52 +1448,66 @@ export default function App() {
                     {friends.map((friend) => {
                       const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
                       return (
-                        <button
+                        <div
                           key={friend.id}
-                          type="button"
-                          onClick={() => setDrawerFriendId(friend.id)}
-                          className="brutal-card brutal-card-hover flex w-full items-center justify-between rounded-2xl p-3 text-left"
+                          className="brutal-card brutal-card-hover flex w-full items-center justify-between gap-2 rounded-2xl p-3"
                         >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div
-                              className={`shrink-0 rounded-full p-[2px] ${
-                                s.netPaise > 0
-                                  ? 'border-2 border-[#A3E635]/80'
-                                  : s.netPaise < 0
-                                    ? 'border-2 border-[#EF4444]/85'
-                                    : 'border border-dashed border-zinc-700'
-                              }`}
-                            >
-                              <FunkyLogo
-                                avatarId={friend.avatarId}
-                                avatarUrl={friend.avatarUrl}
-                                accentColor="#E4E4E7"
-                                size={38}
-                              />
+                          <button
+                            type="button"
+                            onClick={() => setDrawerFriendId(friend.id)}
+                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div
+                                className={`shrink-0 rounded-full p-[2px] ${
+                                  s.netPaise > 0
+                                    ? 'border-2 border-[#A3E635]/80'
+                                    : s.netPaise < 0
+                                      ? 'border-2 border-[#EF4444]/85'
+                                      : 'border border-dashed border-zinc-700'
+                                }`}
+                              >
+                                <FunkyLogo
+                                  avatarId={friend.avatarId}
+                                  avatarUrl={friend.avatarUrl}
+                                  accentColor="#E4E4E7"
+                                  size={38}
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-semibold text-white">{friend.name}</p>
+                                <p className="truncate font-mono-num text-[10px] text-zinc-500">
+                                  {friend.handle}
+                                </p>
+                              </div>
                             </div>
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-semibold text-white">{friend.name}</p>
-                              <p className="truncate font-mono-num text-[10px] text-zinc-500">
-                                {friend.handle}
-                              </p>
-                            </div>
-                          </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span
-                              className={`font-mono-num text-xs font-semibold ${
-                                s.netPaise > 0
-                                  ? 'text-[#A3E635]'
-                                  : s.netPaise < 0
-                                    ? 'text-[#EF4444]'
-                                    : 'text-zinc-500'
-                              }`}
-                            >
-                              {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
-                            </span>
-                            <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
-                          </div>
-                        </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`font-mono-num text-xs font-semibold ${
+                                  s.netPaise > 0
+                                    ? 'text-[#A3E635]'
+                                    : s.netPaise < 0
+                                      ? 'text-[#EF4444]'
+                                      : 'text-zinc-500'
+                                }`}
+                              >
+                                {formatRupees(s.netPaise, { signed: s.netPaise !== 0 })}
+                              </span>
+                              <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setDrawerFriendId(friend.id)}
+                            className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
+                            aria-label={`Remove ${friend.name}`}
+                            title={`Open ${friend.name} to remove`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       );
                     })}
                   </div>
@@ -1566,6 +1606,7 @@ export default function App() {
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
+        onRemoveFriend={handleRemoveFriend}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
           openNewExpense(fid);

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { mapCloudDataToLedger } from './cloudAdapter.js';
+import { mapCloudDataToLedger, addCloudFriend } from './cloudAdapter.js';
 import { computeLedgerSummary } from '../engine/ledger.js';
 
 describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
@@ -141,5 +141,16 @@ describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
     expect(mapped.friends[0].isShadow).toBe(true);
     const ledger = computeLedgerSummary(mapped.friends, mapped.expenses);
     expect(ledger.byFriend[shadowFriendId].netPaise).toBe(5000);
+  });
+
+  it('rejects adding a shadow friend without a verified registered linkedUserId', async () => {
+    await expect(
+      addCloudFriend('11111111-1111-1111-1111-111111111111', {
+        name: 'Shadow User',
+        handle: '@shadow',
+        avatarId: 'alien',
+        accentColor: '#E4E4E7',
+      })
+    ).rejects.toThrow();
   });
 });
