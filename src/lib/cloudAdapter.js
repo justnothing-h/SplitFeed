@@ -303,6 +303,9 @@ export async function markAllCloudNotificationsRead(currentUserId) {
 
 export async function addCloudFriend(currentUserId, friendInput) {
   if (!supabase) throw new Error('Supabase not configured');
+  if (!friendInput?.linkedUserId) {
+    throw new Error('Only registered SplitFeed users can be added (shadow profiles are disabled).');
+  }
 
   const payload = {
     owner_id: currentUserId,
@@ -310,10 +313,8 @@ export async function addCloudFriend(currentUserId, friendInput) {
     contact_value: friendInput.handle.trim(),
     avatar_id: friendInput.avatarId,
     accent_color: friendInput.accentColor,
+    linked_user_id: friendInput.linkedUserId,
   };
-  if (friendInput.linkedUserId) {
-    payload.linked_user_id = friendInput.linkedUserId;
-  }
 
   const { data, error } = await supabase
     .from('friends')
@@ -337,6 +338,16 @@ export async function addCloudFriend(currentUserId, friendInput) {
     linkedUserId: data.linked_user_id || null,
     isShadow: !data.linked_user_id,
   };
+}
+
+export async function removeCloudFriend(friendId) {
+  if (!supabase) throw new Error('Supabase not configured');
+  if (!friendId) throw new Error('Friend ID is required');
+  const { error } = await supabase
+    .from('friends')
+    .delete()
+    .eq('id', friendId);
+  if (error) throw error;
 }
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
