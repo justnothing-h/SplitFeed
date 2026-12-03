@@ -8,14 +8,14 @@ import { supabase } from './supabaseClient.js';
  * - expense_notifications (filtered to currentUserId)
  * - friends
  */
-export function subscribeToSplitFeedRealtime(
+export function subscribeToOutlaysRealtime(
   currentUserId,
   { onLedgerChange, onNewNotification }
 ) {
   if (!supabase || !currentUserId) return () => {};
 
   const channel = supabase
-    .channel(`splitfeed-live-${currentUserId}`)
+    .channel(`outlays-live-${currentUserId}`)
     .on(
       'postgres_changes',
       { event: '*', schema: 'public', table: 'expenses' },
@@ -131,7 +131,7 @@ export function dispatchBrowserNotification(title, body) {
   try {
     new window.Notification(title, {
       body,
-      tag: 'splitfeed-live-alert',
+      tag: 'outlays-live-alert',
     });
   } catch {
     // Ignore browser contexts where Notification constructor is restricted

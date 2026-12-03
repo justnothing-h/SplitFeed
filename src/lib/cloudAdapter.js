@@ -2,7 +2,7 @@ import { supabase } from './supabaseClient.js';
 
 /**
  * Pure mapper converting Supabase rows (friends, expenses + expense_splits + expense_audit_logs)
- * into the exact shape consumed by SplitFeed's Integer Paise Engine (src/engine/ledger.js).
+ * into the exact shape consumed by Outlays Integer Paise Engine (src/engine/ledger.js).
  */
 export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
   const friendByLinkedUserId = new Map();
@@ -61,6 +61,14 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
         createdAt: log.created_at ? new Date(log.created_at).getTime() : Date.now(),
       }));
 
+    const awaitingPartyIds = Array.isArray(row.awaiting_user_ids)
+      ? row.awaiting_user_ids.map((uid) => resolveMemberId(uid, null))
+      : [];
+    const verifiedByPartyIds = Array.isArray(row.verified_by_user_ids)
+      ? row.verified_by_user_ids.map((uid) => resolveMemberId(uid, null))
+      : [];
+    const createdByActor = row.created_by ? resolveMemberId(row.created_by, null) : null;
+
     return {
       id: row.id,
       title: row.title,
@@ -75,7 +83,12 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
       splitMode: row.split_mode || 'equal',
       splits,
       auditLogs,
-      createdBy: row.created_by,
+      createdBy: createdByActor,
+      verificationStatus: row.verification_status || 'verified',
+      awaitingPartyIds,
+      verifiedByPartyIds,
+      isLocked: Boolean(row.is_locked),
+      integrityHash: row.integrity_hash || '',
     };
   });
 
@@ -304,7 +317,7 @@ export async function markAllCloudNotificationsRead(currentUserId) {
 export async function addCloudFriend(currentUserId, friendInput) {
   if (!supabase) throw new Error('Supabase not configured');
   if (!friendInput?.linkedUserId) {
-    throw new Error('Only registered SplitFeed users can be added (shadow profiles are disabled).');
+    throw new Error('Only registered Outlays users can be added.');
   }
 
   const payload = {
@@ -516,6 +529,16 @@ export async function respondCloudSettlementRequest(requestId, decision) {
   if (!supabase) throw new Error('Supabase not configured');
   const { data, error } = await supabase.rpc('respond_settlement_request', {
     p_request_id: requestId,
+    p_decision: decision,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function verifyCloudSharedEntry(expenseId, decision) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('verify_shared_entry', {
+    p_expense_id: expenseId,
     p_decision: decision,
   });
   if (error) throw error;

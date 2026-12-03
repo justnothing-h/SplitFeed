@@ -1,5 +1,5 @@
 /**
- * SplitFeed Integer Paise Financial Engine
+ * Outlays Integer Paise Financial Engine
  * All currency amounts are stored and computed in integer paise (₹1.00 = 100 paise)
  * to eliminate IEEE-754 floating-point drift.
  */
@@ -228,6 +228,13 @@ export function computeLedgerSummary(friends, expenses) {
   let myTrueSpendPaise = 0;
 
   for (const expense of expenses) {
+    if (
+      expense?.verificationStatus &&
+      expense.verificationStatus !== 'verified'
+    ) {
+      continue;
+    }
+
     if (expense.type === 'settlement') {
       const targetFriendId =
         expense.paidBy === 'you' ? expense.recipientId : expense.paidBy;
@@ -321,8 +328,10 @@ export function groupExpensesByDate(expenses) {
     }
     const group = groupIndex.get(dateKey);
     group.items.push(expense);
-    const { yourSharePaise } = analyzeExpenseForYou(expense);
-    group.dayTrueSpendPaise += yourSharePaise;
+    if (!expense?.verificationStatus || expense.verificationStatus === 'verified') {
+      const { yourSharePaise } = analyzeExpenseForYou(expense);
+      group.dayTrueSpendPaise += yourSharePaise;
+    }
   }
 
   return groups;

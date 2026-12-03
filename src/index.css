@@ -2,15 +2,12 @@
 
 @layer base {
   :root {
-    --canvas: #0A0A0C;
-    --surface: #141518;
-    --surface-elevated: #1A1B20;
-    --border-hairline: rgba(255, 255, 255, 0.07);
-    --text-primary: #F5F5F7;
-    --text-muted: #8A8B93;
-    --accent-red: #EF4444;
-    --accent-gold: #FACC15;
-    --accent-lime: #A3E635;
+    --canvas: #000000;
+    --surface: #0D0D10;
+    --surface-elevated: #151519;
+    --border-hairline: rgba(255, 255, 255, 0.08);
+    --text-primary: #FFFFFF;
+    --text-muted: #8E8E93;
   }
 
   * {
@@ -18,9 +15,13 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  html {
+    font-size: 16px;
+  }
+
   body {
-    background-color: #0A0A0C;
-    color: #F5F5F7;
+    background-color: #000000;
+    color: #FFFFFF;
     font-family: 'Space Grotesk', system-ui, -apple-system, sans-serif;
     overflow-x: hidden;
     min-height: 100dvh;
@@ -28,11 +29,11 @@
 }
 
 .safe-top {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: max(0.85rem, env(safe-area-inset-top));
 }
 
 .safe-bottom {
-  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 
 .font-display {
@@ -40,23 +41,23 @@
 }
 
 .font-syne {
-  font-family: 'Syne', 'Space Grotesk', sans-serif;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
 }
 
 .font-mono-num {
-  font-family: 'JetBrains Mono', 'Space Mono', monospace;
+  font-family: 'JetBrains Mono', monospace;
   font-variant-numeric: tabular-nums;
 }
 
 .font-pixel {
-  font-family: 'Silkscreen', 'JetBrains Mono', monospace;
+  font-family: 'Space Grotesk', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
-/* Minimal monochrome dark card matching Screenshot 1 */
+/* Pitch-black monochrome frosted cards matching reference UI */
 .brutal-card {
-  background-color: #141518;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background-color: #0E0E11;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
 .brutal-card-hover {
@@ -64,34 +65,25 @@
 }
 
 .brutal-card-hover:hover {
-  background-color: #18191D;
-  border-color: rgba(255, 255, 255, 0.12);
+  background-color: #141418;
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .brutal-btn:active {
   transform: scale(0.98);
 }
 
-/* Ambient dark glass cards matching Screenshot 2 */
-.ambient-card-neutral {
-  background: radial-gradient(circle at 85% 15%, rgba(255, 255, 255, 0.06), transparent 60%), #131417;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-}
-
-.ambient-card-lime {
-  background: radial-gradient(circle at 80% 85%, rgba(163, 230, 53, 0.14), transparent 65%), #131417;
-  border: 1px solid rgba(255, 255, 255, 0.07);
-}
-
+/* Monochrome matte glass surfaces */
+.ambient-card-neutral,
+.ambient-card-lime,
 .ambient-card-red {
-  background: radial-gradient(circle at 80% 85%, rgba(239, 68, 68, 0.15), transparent 65%), #131417;
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.02) 100%), #0A0A0D;
+  border: 1px solid rgba(255, 255, 255, 0.09);
 }
 
-/* Dotted receipt leader line (Screenshot 1 Card 3) */
 .receipt-leader {
   flex: 1 1 auto;
-  border-bottom: 1.5px dashed rgba(255, 255, 255, 0.18);
+  border-bottom: 1.5px dashed rgba(255, 255, 255, 0.14);
   margin: 0 8px;
   position: relative;
   top: -3px;
@@ -141,15 +133,15 @@
     border-color: rgba(255, 255, 255, 0.45);
   }
   50% {
-    box-shadow: 0 0 14px 2px rgba(250, 204, 21, 0.25);
-    border-color: rgba(250, 204, 21, 0.5);
+    box-shadow: 0 0 12px 2px rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.55);
   }
   100% {
     box-shadow: none;
-    border-color: rgba(255, 255, 255, 0.07);
+    border-color: rgba(255, 255, 255, 0.08);
   }
 }
 
 .animate-live-pulse {
-  animation: live-pulse 1.6s ease-out 2;
+  animation: live-pulse 1.2s ease-out 2;
 }

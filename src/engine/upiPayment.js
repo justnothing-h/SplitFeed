@@ -158,10 +158,10 @@ export function buildUpiDeepLink({
 
   const safeRef = TX_REF_REGEX.test(String(txRef || '').trim())
     ? String(txRef).trim()
-    : generateTransactionRef('SF');
+    : generateTransactionRef('OL');
 
-  const cleanName = sanitizeUpiText(payeeName, 48, 'SplitFeed Friend');
-  const cleanNote = sanitizeUpiText(note, 64, 'SplitFeed Settlement');
+  const cleanName = sanitizeUpiText(payeeName, 48, 'Outlays Friend');
+  const cleanNote = sanitizeUpiText(note, 64, 'Outlays Settlement');
 
   const parts = [
     `pa=${encodeURIComponent(cleanVpa)}`,

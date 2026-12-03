@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
-import { Download, ArrowUpRight, ArrowDownLeft, CheckCircle2 } from 'lucide-react';
+import { Download, ArrowUpRight, ArrowDownLeft } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { formatRupees } from '../engine/ledger.js';
+import { getFirstName } from '../engine/immutableLedger.js';
 import {
   getAvailableMonths,
   formatMonthLabel,
@@ -24,10 +25,7 @@ function triggerDownload(content, filename, mimeType) {
 }
 
 /**
- * Minimal Ambient "Insights" Tab (Phase 4):
- * - Monthly Category Breakdown (strictly Your Personal Share)
- * - Friend Lending / Borrowing Leaderboard
- * - 1-Click CSV & JSON Export
+ * Monochrome Analytics & Balances View inspired by the attached reference UI.
  */
 export function InsightsView({
   friends,
@@ -39,6 +37,7 @@ export function InsightsView({
 }) {
   const months = useMemo(() => getAvailableMonths(expenses), [expenses]);
   const [selectedMonth, setSelectedMonth] = useState('ALL');
+  const [viewMode, setViewMode] = useState('spend'); // 'spend' | 'balances'
 
   const categoryData = useMemo(
     () => computeMonthlyCategoryBreakdown(expenses, selectedMonth),
@@ -53,199 +52,182 @@ export function InsightsView({
   const handleExportCSV = () => {
     const csv = generateLedgerCSV(expenses, friendsMap);
     const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(csv, `splitfeed-ledger-${stamp}.csv`, 'text/csv;charset=utf-8;');
-    onExportToast?.('CSV Exported', `Downloaded splitfeed-ledger-${stamp}.csv`);
+    triggerDownload(csv, `outlays-ledger-${stamp}.csv`, 'text/csv;charset=utf-8;');
+    onExportToast?.('CSV Exported', `Downloaded outlays-ledger-${stamp}.csv`);
   };
 
   const handleExportJSON = () => {
     const json = generateLedgerJSON(friends, expenses, ledgerSummary);
     const stamp = new Date().toISOString().slice(0, 10);
-    triggerDownload(json, `splitfeed-ledger-${stamp}.json`, 'application/json;charset=utf-8;');
-    onExportToast?.('JSON Exported', `Downloaded splitfeed-ledger-${stamp}.json`);
+    triggerDownload(json, `outlays-ledger-${stamp}.json`, 'application/json;charset=utf-8;');
+    onExportToast?.('JSON Exported', `Downloaded outlays-ledger-${stamp}.json`);
   };
 
   return (
-    <section aria-label="Insights and Analytics" className="space-y-4 p-3 sm:p-4">
-      {/* Month Filter Pills */}
-      <div className="flex items-center justify-between gap-2">
-        <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
-          {['ALL', ...months].map((mKey) => {
-            const active = selectedMonth === mKey;
-            return (
-              <button
-                key={mKey}
-                type="button"
-                onClick={() => setSelectedMonth(mKey)}
-                className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
-                  active
-                    ? 'bg-white text-[#0A0A0C]'
-                    : 'bg-white/[0.04] text-zinc-400 hover:text-white'
-                }`}
-              >
-                {formatMonthLabel(mKey)}
-              </button>
-            );
-          })}
-        </div>
+    <section aria-label="Insights" className="space-y-4 p-4">
+      {/* Segmented White Pill Toggle (matching reference Income / Outcome pill) */}
+      <div className="mx-auto flex w-full max-w-xs items-center rounded-full border border-white/10 bg-[#0E0E12] p-1">
+        <button
+          type="button"
+          onClick={() => setViewMode('spend')}
+          className={`flex-1 rounded-full py-2 text-sm font-semibold transition-colors ${
+            viewMode === 'spend' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          Spend
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewMode('balances')}
+          className={`flex-1 rounded-full py-2 text-sm font-semibold transition-colors ${
+            viewMode === 'balances' ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          Balances
+        </button>
       </div>
 
-      {/* Hero Personal Share Card (Screenshot 2 Ambient Dark Style) */}
-      <div className="ambient-card-neutral relative overflow-hidden rounded-[22px] p-4 sm:p-5">
-        <div className="flex items-center justify-between">
-          <span className="font-mono-num text-[10px] uppercase tracking-widest text-zinc-400">
-            TRUE PERSONAL SPEND • {formatMonthLabel(selectedMonth).toUpperCase()}
-          </span>
-        </div>
+      {viewMode === 'spend' ? (
+        <>
+          <div className="no-scrollbar flex items-center gap-2 overflow-x-auto">
+            {['ALL', ...months].map((mKey) => {
+              const active = selectedMonth === mKey;
+              return (
+                <button
+                  key={mKey}
+                  type="button"
+                  onClick={() => setSelectedMonth(mKey)}
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'bg-white text-black'
+                      : 'bg-white/[0.05] text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {formatMonthLabel(mKey)}
+                </button>
+              );
+            })}
+          </div>
 
-        <p className="mt-2 font-pixel text-2xl sm:text-3xl text-white">
-          {formatRupees(categoryData.totalPersonalSpendPaise)}
-        </p>
-        <p className="mt-1 text-[11px] text-zinc-400">
-          Your personal share only — excludes amounts lent to friends &amp; settlements.
-        </p>
+          <div className="ambient-card-neutral rounded-[24px] p-5">
+            <span className="text-xs font-medium text-zinc-400">
+              Spent · {formatMonthLabel(selectedMonth)}
+            </span>
 
-        {/* Category Progress Bars */}
-        <div className="mt-4 space-y-2.5">
-          {categoryData.categories.length === 0 ? (
-            <p className="py-3 text-center font-mono-num text-xs text-zinc-500">
-              No personal spend in this period.
+            <p className="mt-1.5 font-mono-num text-3xl font-bold tracking-tight text-white">
+              {formatRupees(categoryData.totalPersonalSpendPaise)}
             </p>
-          ) : (
-            categoryData.categories.map((cat) => (
-              <div key={cat.categoryId} className="space-y-1">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5 font-medium text-zinc-200">
-                    <span>{cat.emoji}</span>
-                    <span>{cat.label}</span>
-                    <span className="font-mono-num text-[10px] text-zinc-500">
-                      ({cat.count})
-                    </span>
-                  </span>
-                  <span className="font-mono-num font-semibold text-white">
-                    {formatRupees(cat.paise)}{' '}
-                    <span className="text-[10px] text-zinc-500">
-                      {cat.percentage}%
-                    </span>
-                  </span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
-                  <div
-                    className="h-full rounded-full transition-all duration-300"
-                    style={{
-                      width: `${Math.max(4, cat.percentage)}%`,
-                      backgroundColor: cat.color,
-                    }}
-                  />
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
 
-      {/* Friend Lending / Borrowing Leaderboard */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="ambient-card-lime rounded-[22px] p-4">
-          <div className="flex items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[#A3E635]">
-            <ArrowDownLeft className="h-3.5 w-3.5" />
-            <span>OWES YOU</span>
-          </div>
-          <div className="mt-3 space-y-2">
-            {leaderboard.owedToYou.length === 0 ? (
-              <p className="text-xs text-zinc-500">Nobody owes you right now.</p>
-            ) : (
-              leaderboard.owedToYou.map((row) => (
-                <button
-                  key={row.friend.id}
-                  type="button"
-                  onClick={() => onSelectFriend(row.friend.id)}
-                  className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <FunkyLogo
-                      avatarId={row.friend.avatarId}
-                      avatarUrl={row.friend.avatarUrl}
-                      accentColor={row.friend.accentColor}
-                      size={26}
-                    />
-                    <span className="truncate text-xs font-medium text-zinc-200">
-                      {row.friend.name}
-                    </span>
+            <div className="mt-5 space-y-3.5">
+              {categoryData.categories.length === 0 ? (
+                <p className="py-4 text-center text-sm text-zinc-500">
+                  No verified spending in this period.
+                </p>
+              ) : (
+                categoryData.categories.map((cat) => (
+                  <div key={cat.categoryId} className="space-y-1.5">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-medium text-zinc-200">{cat.label}</span>
+                      <span className="font-mono-num font-semibold text-white">
+                        {formatRupees(cat.paise)}
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                      <div
+                        className="h-full rounded-full bg-white transition-all duration-300"
+                        style={{ width: `${Math.max(4, cat.percentage)}%` }}
+                      />
+                    </div>
                   </div>
-                  <span className="font-mono-num text-xs font-semibold text-[#A3E635]">
-                    +{formatRupees(row.netPaise)}
-                  </span>
-                </button>
-              ))
-            )}
+                ))
+              )}
+            </div>
           </div>
-        </div>
-
-        <div className="ambient-card-red rounded-[22px] p-4">
-          <div className="flex items-center gap-1.5 font-mono-num text-[10px] uppercase tracking-wider text-[#EF4444]">
-            <ArrowUpRight className="h-3.5 w-3.5" />
-            <span>YOU OWE</span>
-          </div>
-          <div className="mt-3 space-y-2">
-            {leaderboard.youOwe.length === 0 ? (
-              <p className="text-xs text-zinc-500">You owe nobody right now.</p>
-            ) : (
-              leaderboard.youOwe.map((row) => (
-                <button
-                  key={row.friend.id}
-                  type="button"
-                  onClick={() => onSelectFriend(row.friend.id)}
-                  className="flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04]"
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <FunkyLogo
-                      avatarId={row.friend.avatarId}
-                      avatarUrl={row.friend.avatarUrl}
-                      accentColor={row.friend.accentColor}
-                      size={26}
-                    />
-                    <span className="truncate text-xs font-medium text-zinc-200">
-                      {row.friend.name}
+        </>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="ambient-card-neutral rounded-[24px] p-5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+              <ArrowDownLeft className="h-4 w-4" />
+              <span>Owed to you</span>
+            </div>
+            <div className="mt-3 space-y-2">
+              {leaderboard.owedToYou.length === 0 ? (
+                <p className="text-sm text-zinc-500">None</p>
+              ) : (
+                leaderboard.owedToYou.map((row) => (
+                  <button
+                    key={row.friend.id}
+                    type="button"
+                    onClick={() => onSelectFriend(row.friend.id)}
+                    className="flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/[0.05]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FunkyLogo
+                        avatarId={row.friend.avatarId}
+                        avatarUrl={row.friend.avatarUrl}
+                        accentColor="#FFFFFF"
+                        size={30}
+                      />
+                      <span className="truncate text-sm font-medium text-white">
+                        {getFirstName(row.friend.name)}
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-sm font-bold text-white">
+                      +{formatRupees(row.netPaise)}
                     </span>
-                  </div>
-                  <span className="font-mono-num text-xs font-semibold text-[#EF4444]">
-                    {formatRupees(row.netPaise, { signed: true })}
-                  </span>
-                </button>
-              ))
-            )}
+                  </button>
+                ))
+              )}
+            </div>
           </div>
-        </div>
-      </div>
 
-      {leaderboard.settled.length > 0 && (
-        <div className="brutal-card flex flex-wrap items-center gap-2 rounded-2xl px-3.5 py-2.5">
-          <CheckCircle2 className="h-3.5 w-3.5 text-zinc-500" />
-          <span className="font-mono-num text-[10px] uppercase text-zinc-500">
-            SETTLED ({leaderboard.settled.length}):
-          </span>
-          <span className="text-xs text-zinc-400">
-            {leaderboard.settled.map((r) => r.friend.name).join(', ')}
-          </span>
+          <div className="ambient-card-neutral rounded-[24px] p-5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+              <ArrowUpRight className="h-4 w-4" />
+              <span>You owe</span>
+            </div>
+            <div className="mt-3 space-y-2">
+              {leaderboard.youOwe.length === 0 ? (
+                <p className="text-sm text-zinc-500">None</p>
+              ) : (
+                leaderboard.youOwe.map((row) => (
+                  <button
+                    key={row.friend.id}
+                    type="button"
+                    onClick={() => onSelectFriend(row.friend.id)}
+                    className="flex w-full items-center justify-between rounded-xl px-2 py-2 text-left hover:bg-white/[0.05]"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <FunkyLogo
+                        avatarId={row.friend.avatarId}
+                        avatarUrl={row.friend.avatarUrl}
+                        accentColor="#D4D4D8"
+                        size={30}
+                      />
+                      <span className="truncate text-sm font-medium text-zinc-200">
+                        {getFirstName(row.friend.name)}
+                      </span>
+                    </div>
+                    <span className="font-mono-num text-sm font-semibold text-zinc-300">
+                      {formatRupees(row.netPaise, { signed: true })}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 
-      {/* 1-Click CSV & JSON Ledger Export */}
-      <div className="brutal-card flex flex-col gap-2.5 rounded-2xl p-3.5 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <p className="font-mono-num text-[10px] uppercase tracking-wider text-zinc-400">
-            LEDGER BACKUP
-          </p>
-          <p className="text-xs text-zinc-300">
-            Export {expenses.length} transactions with exact paise breakdown
-          </p>
-        </div>
-
+      {/* Minimal Export Bar */}
+      <div className="brutal-card flex items-center justify-between gap-3 rounded-[22px] p-4">
+        <span className="text-sm font-medium text-zinc-300">Export ledger</span>
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={handleExportCSV}
-            className="brutal-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-white px-3.5 py-2 font-mono-num text-[11px] font-bold text-[#0A0A0C] sm:flex-none"
+            className="brutal-btn inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black"
           >
             <Download className="h-3.5 w-3.5" />
             <span>CSV</span>
@@ -253,7 +235,7 @@ export function InsightsView({
           <button
             type="button"
             onClick={handleExportJSON}
-            className="brutal-btn inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2 font-mono-num text-[11px] font-bold text-white hover:bg-white/[0.08] sm:flex-none"
+            className="brutal-btn inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
           >
             <Download className="h-3.5 w-3.5" />
             <span>JSON</span>

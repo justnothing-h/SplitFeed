@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { X, AlertTriangle, Check, Users, User } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
-import { CATEGORIES, getLocalTodayISO } from '../data/demoData.js';
+import { CATEGORIES, getLocalTodayISO } from '../data/constants.js';
 import {
   rupeesToPaise,
   paiseToInputString,
