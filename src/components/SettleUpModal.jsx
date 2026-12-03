@@ -20,8 +20,8 @@ import { UpiQrCard } from './UpiQrCard.jsx';
 import { rupeesToPaise, paiseToInputString, formatRupees } from '../engine/ledger.js';
 import {
   canSettleCash,
-  evaluateSettlementGate,
 } from '../engine/analytics.js';
+import { canInitiateTwoStepSettlement } from '../engine/twoStepSettlement.js';
 import {
   PAYMENT_STATUS,
   SUPPORTED_UPI_APPS,
@@ -156,16 +156,19 @@ export function SettleUpModal({
       })
     : { dynamicUri: '', staticUri: '', selectedUri: '' };
 
-  const gate = evaluateSettlementGate({
-    method,
+  const step1Check = canInitiateTwoStepSettlement({
+    friend,
     netPaise,
     settlePaise,
-    upiId,
-    paymentStatus,
-    providerVerified,
-    allowDemoPayment: !isCloudActive,
-    cashConfirmed,
+    method,
+    isCloudActive,
   });
+
+  const canSubmitStep1 =
+    step1Check.allowed &&
+    (method === 'cash'
+      ? cashAllowed && cashConfirmed
+      : hasValidUpi && paymentStatus !== PAYMENT_STATUS.FAILED);
 
   const handleQrValidated = useCallback(
     ({ valid, reason, uri }) => {
@@ -456,7 +459,7 @@ export function SettleUpModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    if (!gate.allowed) return;
+    if (!canSubmitStep1) return;
     if (method === 'upi' && hasValidUpi) {
       persistUpi(upiId);
     }
@@ -466,12 +469,12 @@ export function SettleUpModal({
       settlePaise,
       method,
       upiId: upiId.trim(),
-      paymentStatus: method === 'upi' ? paymentStatus : PAYMENT_STATUS.SUCCESS,
-      providerVerified: method === 'upi' ? providerVerified : cashAllowed && cashConfirmed,
+      paymentStatus: method === 'upi' ? paymentStatus : PAYMENT_STATUS.PENDING,
+      providerVerified: method === 'upi' ? providerVerified : false,
       allowDemoPayment: !isCloudActive,
       cashConfirmed: method === 'cash' ? cashConfirmed : false,
       txRef,
-      upiRef: utrRef,
+      upiRef: utrRef.trim(),
     });
   };
 
@@ -517,6 +520,13 @@ export function SettleUpModal({
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
+          {/* Two-Step Mutual Verification Progress Indicator */}
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-[10px]">
+            <span className="font-bold text-white">1. You Initiate</span>
+            <span className="text-zinc-600">→</span>
+            <span className="text-zinc-400">2. {friend.name} Approves</span>
+          </div>
+
           {/* Amount Input + Partial/Full Presets */}
           <div className="rounded-2xl border border-white/[0.07] bg-[#141518] p-3.5">
             <div className="flex items-center justify-between">
@@ -815,6 +825,16 @@ export function SettleUpModal({
                       <p className="text-[11px] leading-relaxed opacity-90">{statusReason}</p>
                     )}
 
+                    <div className="mt-2">
+                      <input
+                        type="text"
+                        placeholder="UPI Ref / UTR (optional, helps friend verify)"
+                        value={utrRef}
+                        onChange={(e) => setUtrRef(e.target.value)}
+                        className="w-full rounded-lg border border-white/[0.08] bg-[#141518] px-2.5 py-1.5 font-mono-num text-[10.5px] text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
+                      />
+                    </div>
+
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
                         type="button"
@@ -884,22 +904,32 @@ export function SettleUpModal({
             </div>
           )}
 
+          {!step1Check.allowed && step1Check.reason && (
+            <p className="rounded-xl border border-[#EF4444]/30 bg-[#EF4444]/10 px-3 py-2 text-[11px] text-[#EF4444]">
+              {step1Check.reason}
+            </p>
+          )}
+
           <button
             type="submit"
-            disabled={!gate.allowed}
+            disabled={!canSubmitStep1}
             className={`brutal-btn flex w-full items-center justify-center gap-2 rounded-xl py-3 font-display text-sm font-bold disabled:cursor-not-allowed disabled:opacity-40 ${
-              gate.allowed ? 'bg-[#A3E635] text-[#0A0A0C]' : 'bg-white text-[#0A0A0C]'
+              canSubmitStep1 ? 'bg-white text-[#0A0A0C]' : 'bg-white text-[#0A0A0C]'
             }`}
           >
-            {gate.allowed ? <Handshake className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
+            {canSubmitStep1 ? <Handshake className="h-4 w-4" /> : <Lock className="h-4 w-4" />}
             <span>
-              {!gate.allowed
-                ? 'Settlement Locked • Requires Verified Payment'
-                : paymentStatus === PAYMENT_STATUS.DEMO_PAYMENT
-                  ? `Record DEMO_PAYMENT (${formatRupees(settlePaise)})`
-                  : `Record Verified Settlement (${formatRupees(settlePaise)})`}
+              {paymentStatus === PAYMENT_STATUS.FAILED
+                ? 'Blocked • Failed Payment Cannot Submit'
+                : !canSubmitStep1
+                  ? 'Complete Step 1 Details to Request'
+                  : `Submit Step 1 • Await ${friend.name} (${formatRupees(settlePaise)})`}
             </span>
           </button>
+
+          <p className="text-center font-mono-num text-[10px] text-zinc-500">
+            Two-step lock: Balance updates only after {friend.name} approves Step 2.
+          </p>
         </form>
       </div>
     </div>

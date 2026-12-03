@@ -420,3 +420,104 @@ export async function deleteCloudExpense(expenseId) {
   }
   throw rpcErr;
 }
+
+/**
+ * Map Supabase `settlement_requests` rows into local ledger actors ('you' vs friendId).
+ */
+export function mapCloudSettlementRequests(currentUserId, mappedFriends, rows) {
+  const friendByLinkedUid = new Map();
+  for (const f of mappedFriends || []) {
+    if (f.linkedUserId) {
+      friendByLinkedUid.set(f.linkedUserId, f.id);
+    }
+  }
+
+  return (rows || []).map((row) => {
+    const otherUid =
+      row.initiator_user_id === currentUserId
+        ? row.counterparty_user_id
+        : row.initiator_user_id;
+    const friendId = friendByLinkedUid.get(otherUid) || null;
+    const initiatorActor =
+      row.initiator_user_id === currentUserId ? 'you' : friendId || row.initiator_user_id;
+    const awaitingActor =
+      row.counterparty_user_id === currentUserId
+        ? 'you'
+        : friendId || row.counterparty_user_id;
+
+    return {
+      id: row.id,
+      friendId,
+      initiatorActor,
+      awaitingActor,
+      payerActor:
+        row.payer_user_id === currentUserId ? 'you' : friendId || row.payer_user_id,
+      recipientActor:
+        row.recipient_user_id === currentUserId ? 'you' : friendId || row.recipient_user_id,
+      amountPaise: row.amount_paise,
+      method: row.method || 'upi',
+      txRef: row.tx_ref || '',
+      utr: row.utr || '',
+      note: row.note || '',
+      status: row.status,
+      expenseId: row.expense_id || null,
+      createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
+    };
+  });
+}
+
+export async function fetchCloudSettlementRequests(currentUserId, mappedFriends) {
+  if (!supabase || !currentUserId) {
+    return { requests: [], needsPhase5Migration: false };
+  }
+  const { data, error } = await supabase
+    .from('settlement_requests')
+    .select('*')
+    .eq('status', 'PENDING_COUNTERPARTY')
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    if (isSchemaMissingError(error)) {
+      return { requests: [], needsPhase5Migration: true };
+    }
+    throw error;
+  }
+
+  return {
+    requests: mapCloudSettlementRequests(currentUserId, mappedFriends, data),
+    needsPhase5Migration: false,
+  };
+}
+
+export async function createCloudSettlementRequest({
+  friendId,
+  amountPaise,
+  method,
+  payerIsYou,
+  txRef = null,
+  utr = null,
+  note = null,
+}) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('create_settlement_request', {
+    p_friend_id: friendId,
+    p_amount_paise: amountPaise,
+    p_method: method,
+    p_payer_is_you: payerIsYou,
+    p_tx_ref: txRef,
+    p_utr: utr,
+    p_note: note,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function respondCloudSettlementRequest(requestId, decision) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('respond_settlement_request', {
+    p_request_id: requestId,
+    p_decision: decision,
+  });
+  if (error) throw error;
+  return data;
+}

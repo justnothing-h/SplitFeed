@@ -84,6 +84,19 @@ export function subscribeToSplitFeedRealtime(
         });
       }
     )
+    .on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table: 'settlement_requests' },
+      (payload) => {
+        const actorId = payload.new?.initiator_user_id || null;
+        onLedgerChange?.({
+          table: 'settlement_requests',
+          eventType: payload.eventType,
+          requestId: payload.new?.id || payload.old?.id || null,
+          isRemote: actorId ? actorId !== currentUserId : true,
+        });
+      }
+    )
     .subscribe();
 
   return () => {

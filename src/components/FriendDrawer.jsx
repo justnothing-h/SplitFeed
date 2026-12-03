@@ -1,22 +1,38 @@
 import React, { useState, useEffect } from 'react';
-import { X, Handshake, Plus, Smartphone, Trash2 } from 'lucide-react';
+import {
+  X,
+  Handshake,
+  Plus,
+  Smartphone,
+  Trash2,
+  Clock,
+  CheckCircle2,
+  XCircle,
+} from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
+import {
+  canApproveSettlementRequest,
+  canCancelSettlementRequest,
+} from '../engine/twoStepSettlement.js';
 
 /**
  * Minimal Ambient 1-on-1 Friend Ledger Drawer:
- * - Clear plain-English Net Balance hero ("X owes you ₹..." / "You owe X ₹..." / "All settled")
- * - Compact Lent / Borrowed / Settled pills underneath
- * - Verified Settlement CTA, Split button, and 2-step Remove Friend confirmation
+ * - Clear plain-English Net Balance hero
+ * - Pending 2-Step Settlement Verification cards (Approve Step 2 / Decline / Cancel)
+ * - Initiate 2-Step Settlement CTA, Split button, and 2-step Remove Friend confirmation
  */
 export function FriendDrawer({
   friend,
   stats,
   sharedExpenses,
+  pendingRequests = [],
+  isCloudActive = false,
   friendsMap,
   onClose,
   onSettleUp,
+  onRespondSettlementRequest,
   onRemoveFriend,
   onLogWithFriend,
   onEditExpense,
@@ -35,6 +51,10 @@ export function FriendDrawer({
   const grossPayable = stats?.grossPayablePaise ?? 0;
   const netSettled =
     (stats?.settledFromFriendPaise ?? 0) - (stats?.settledToFriendPaise ?? 0);
+
+  const friendPendingRequests = (pendingRequests || []).filter(
+    (r) => r.friendId === friend.id && r.status === 'PENDING_COUNTERPARTY'
+  );
 
   const heroCardClass =
     net > 0
@@ -132,30 +152,28 @@ export function FriendDrawer({
           </div>
         )}
 
-        {/* Clear Plain-English Net Balance Summary */}
-        <div className="border-b border-white/[0.06] p-4 space-y-3">
+        {/* Balance Summary + Pending 2-Step Approvals */}
+        <div className="space-y-3 border-b border-white/[0.06] p-4">
           <div className={`rounded-2xl p-4 ${heroCardClass}`}>
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <p className="text-xs font-medium text-zinc-400">
-                  {net > 0
-                    ? `${friend.name} owes you`
+            <div>
+              <p className="text-xs font-medium text-zinc-400">
+                {net > 0
+                  ? `${friend.name} owes you`
+                  : net < 0
+                    ? `You owe ${friend.name}`
+                    : `Settled with ${friend.name}`}
+              </p>
+              <p
+                className={`mt-1 font-mono-num text-2xl font-bold tracking-tight ${
+                  net > 0
+                    ? 'text-[#A3E635]'
                     : net < 0
-                      ? `You owe ${friend.name}`
-                      : `Settled with ${friend.name}`}
-                </p>
-                <p
-                  className={`mt-1 font-mono-num text-2xl font-bold tracking-tight ${
-                    net > 0
-                      ? 'text-[#A3E635]'
-                      : net < 0
-                        ? 'text-[#EF4444]'
-                        : 'text-zinc-200'
-                  }`}
-                >
-                  {net === 0 ? '₹0' : formatRupees(net, { signed: true })}
-                </p>
-              </div>
+                      ? 'text-[#EF4444]'
+                      : 'text-zinc-200'
+                }`}
+              >
+                {net === 0 ? '₹0' : formatRupees(net, { signed: true })}
+              </p>
             </div>
 
             {(grossReceivable > 0 || grossPayable > 0 || netSettled !== 0) && (
@@ -178,6 +196,88 @@ export function FriendDrawer({
             )}
           </div>
 
+          {/* Pending 2-Step Settlement Approval Requests */}
+          {friendPendingRequests.map((req) => {
+            const youApprove = canApproveSettlementRequest(req, 'you');
+            const youInitiated = canCancelSettlementRequest(req, 'you');
+            const methodLabel = req.method === 'upi' ? 'UPI' : 'Cash';
+            const payerLabel = req.payerActor === 'you' ? 'You' : friend.name;
+            const receiverLabel = req.recipientActor === 'you' ? 'You' : friend.name;
+
+            return (
+              <div
+                key={req.id}
+                className="space-y-2 rounded-2xl border border-[#FACC15]/35 bg-[#FACC15]/10 p-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase text-[#FACC15]">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>
+                      {youApprove
+                        ? 'STEP 2: YOUR APPROVAL NEEDED'
+                        : `STEP 1 DONE • AWAITING ${friend.name.toUpperCase()}`}
+                    </span>
+                  </span>
+                  <span className="font-mono-num text-xs font-bold text-white">
+                    {formatRupees(req.amountPaise)}
+                  </span>
+                </div>
+
+                <p className="text-[11px] text-zinc-300">
+                  {payerLabel} → {receiverLabel} ({methodLabel})
+                  {req.utr ? ` • UTR ${req.utr}` : ''}. Balance clears only after both approve.
+                </p>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {youApprove && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => onRespondSettlementRequest?.(req.id, 'approve')}
+                        className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#0A0A0C] hover:opacity-90"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>Approve &amp; Settle</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRespondSettlementRequest?.(req.id, 'reject')}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#EF4444] hover:bg-[#EF4444]/20"
+                      >
+                        <XCircle className="h-3.5 w-3.5" />
+                        <span>Decline</span>
+                      </button>
+                    </>
+                  )}
+
+                  {youInitiated && (
+                    <>
+                      {!isCloudActive && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onRespondSettlementRequest?.(req.id, 'simulate_approve')
+                          }
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[10.5px] font-bold text-[#0A0A0C] hover:opacity-90"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span>Simulate {friend.name} Approval (Demo)</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onRespondSettlementRequest?.(req.id, 'cancel')}
+                        className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 font-mono-num text-[10.5px] font-semibold text-zinc-200 hover:bg-white/[0.12]"
+                      >
+                        <span>Cancel Request</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+
           {/* Primary Actions */}
           <div className="flex flex-wrap gap-2">
             <button
@@ -195,12 +295,12 @@ export function FriendDrawer({
               {net > 0 ? (
                 <>
                   <Handshake className="h-4 w-4" />
-                  <span>Settle Up ({formatRupees(net)})</span>
+                  <span>2-Step Settle ({formatRupees(net)})</span>
                 </>
               ) : net < 0 ? (
                 <>
                   <Smartphone className="h-4 w-4" />
-                  <span>Pay via UPI ({formatRupees(Math.abs(net))})</span>
+                  <span>Pay &amp; Request Settle ({formatRupees(Math.abs(net))})</span>
                 </>
               ) : (
                 <>
@@ -222,7 +322,7 @@ export function FriendDrawer({
 
           {net < 0 && (
             <p className="text-[11px] text-zinc-400">
-              Only <strong className="font-medium text-zinc-200">{friend.name}</strong> can mark cash payments received. Complete payment via UPI to settle from your side.
+              Requires 2-step approval: you submit payment (Step 1), and <strong className="font-medium text-zinc-200">{friend.name}</strong> approves receipt (Step 2) before balance settles.
             </p>
           )}
         </div>
