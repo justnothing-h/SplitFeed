@@ -1,13 +1,13 @@
 {
-  "name": "SplitFeed — Outlays",
-  "short_name": "SplitFeed",
-  "description": "Minimal social expense tracker & bill-splitting ledger",
+  "name": "Outlays",
+  "short_name": "Outlays",
+  "description": "Minimal mutual expense ledger",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0A0A0C",
-  "theme_color": "#0A0A0C",
+  "background_color": "#000000",
+  "theme_color": "#000000",
   "icons": [
     {
       "src": "/icon-192.png",
@@ -30,9 +30,9 @@
   ],
   "shortcuts": [
     {
-      "name": "+ Log Expense",
-      "short_name": "Log",
-      "description": "Quickly log a solo or split expense",
+      "name": "+ Add Expense",
+      "short_name": "Add",
+      "description": "Add a shared or solo expense",
       "url": "/?action=add",
       "icons": [
         {

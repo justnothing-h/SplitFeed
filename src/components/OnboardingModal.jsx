@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Sparkles, Check, AlertCircle, X, ImagePlus, RotateCcw } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
-import { FUNKY_AVATARS, ACCENT_COLORS } from '../data/demoData.js';
+import { AVATAR_GLYPHS as FUNKY_AVATARS, ACCENT_COLORS } from '../data/constants.js';
 import { checkHandleAvailable } from '../lib/cloudAdapter.js';
 import { uploadProfileAvatar } from '../lib/avatarUpload.js';
 
@@ -334,9 +334,9 @@ export function OnboardingModal({
           <button
             type="submit"
             disabled={saving || uploadingPhoto || !displayName.trim() || handleState === 'taken'}
-            className="brutal-btn w-full rounded-xl bg-white py-3 font-display text-sm font-bold text-[#0A0A0C] disabled:opacity-50"
+            className="brutal-btn w-full rounded-xl bg-white py-3 font-display text-sm font-bold text-black disabled:opacity-50"
           >
-            {saving ? 'Saving...' : isEditing ? 'Save Profile' : 'Enter SplitFeed'}
+            {saving ? 'Saving...' : isEditing ? 'Save Profile' : 'Enter Outlays'}
           </button>
         </form>
       </div>

@@ -1,17 +1,13 @@
 import React, { useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
-  RotateCcw,
   Plus,
   Home,
   Users,
   X,
   ArrowRight,
   LogOut,
-  Cloud,
-  HardDrive,
   Bell,
-  Radio,
   BarChart3,
   Download,
   Trash2,
@@ -19,13 +15,7 @@ import {
   CheckCircle2,
   XCircle,
 } from 'lucide-react';
-import {
-  INITIAL_USER,
-  createDemoFriends,
-  createDemoExpenses,
-  createDemoNotifications,
-  getLocalTodayISO,
-} from './data/demoData.js';
+import { getLocalTodayISO } from './data/constants.js';
 import {
   computeLedgerSummary,
   groupExpensesByDate,
@@ -33,6 +23,14 @@ import {
   formatRupees,
   analyzeExpenseForYou,
 } from './engine/ledger.js';
+import {
+  ENTRY_VERIFICATION,
+  computeEntryIntegrityHash,
+  canVerifyEntry,
+  canCancelPendingEntry,
+  getEntryMutationPermissions,
+  getFirstName,
+} from './engine/immutableLedger.js';
 import {
   SETTLEMENT_REQ_STATUS,
   canInitiateTwoStepSettlement,
@@ -54,6 +52,7 @@ import {
   removeCloudFriend,
   saveCloudExpense,
   deleteCloudExpense,
+  verifyCloudSharedEntry,
   saveCloudMyUpiId,
   saveCloudFriendUpiId,
   fetchCloudSettlementRequests,
@@ -62,7 +61,7 @@ import {
   isSchemaMissingError,
 } from './lib/cloudAdapter.js';
 import {
-  subscribeToSplitFeedRealtime,
+  subscribeToOutlaysRealtime,
   getBrowserNotificationPermission,
   requestBrowserNotificationPermission,
   dispatchBrowserNotification,
@@ -83,12 +82,19 @@ import { InsightsView } from './components/InsightsView.jsx';
 import { SettleUpModal } from './components/SettleUpModal.jsx';
 
 const STORAGE_KEYS = {
-  USER: 'splitfeed_phase1_user_v1',
-  FRIENDS: 'splitfeed_phase1_friends_v1',
-  EXPENSES: 'splitfeed_phase1_expenses_v1',
-  NOTIFICATIONS: 'splitfeed_phase3_notifications_v1',
-  SETTLEMENT_REQUESTS: 'splitfeed_phase5_settlement_requests_v1',
-  MODE: 'splitfeed_data_mode_v2',
+  USER: 'outlays_user_v2',
+  FRIENDS: 'outlays_friends_v2',
+  EXPENSES: 'outlays_expenses_v2',
+  NOTIFICATIONS: 'outlays_notifications_v2',
+  SETTLEMENT_REQUESTS: 'outlays_settlement_requests_v2',
+};
+
+const EMPTY_USER = {
+  id: 'you',
+  name: 'You',
+  handle: '@you',
+  avatarId: 'orb',
+  accentColor: '#FFFFFF',
 };
 
 function loadObjectFromStorage(key, fallback) {
@@ -115,22 +121,7 @@ function loadFromStorage(key, fallbackFactory) {
 }
 
 export default function App() {
-  // Mode: 'cloud' (Supabase) or 'local' (Offline Demo/Mock Fallback)
-  const [dataMode, setDataMode] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    const urlMode = params.get('mode');
-    if (urlMode === 'local') return 'local';
-    if (urlMode === 'cloud' && isSupabaseConfigured) return 'cloud';
-    if (
-      isSupabaseConfigured &&
-      (params.has('code') || window.location.hash.includes('access_token='))
-    ) {
-      return 'cloud';
-    }
-    if (!isSupabaseConfigured) return 'local';
-    const saved = localStorage.getItem(STORAGE_KEYS.MODE);
-    return saved === 'local' ? 'local' : 'cloud';
-  });
+  const dataMode = isSupabaseConfigured ? 'cloud' : 'local';
 
   // Supabase Auth & Profile State
   const [authLoading, setAuthLoading] = useState(isSupabaseConfigured);
@@ -138,23 +129,23 @@ export default function App() {
   const [cloudProfile, setCloudProfile] = useState(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [sqlSetupOpen, setSqlSetupOpen] = useState(false);
-  const [sqlInitialTab, setSqlInitialTab] = useState('phase2');
+  const [sqlInitialTab, setSqlInitialTab] = useState('phase6');
   const [needsPhase3Migration, setNeedsPhase3Migration] = useState(false);
   const [needsPhase5Migration, setNeedsPhase5Migration] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
 
-  // Local Mode State
+  // Fallback Local Storage State (strictly empty when unseeded; zero demo seed data)
   const [localUser, setLocalUser] = useState(() =>
-    loadObjectFromStorage(STORAGE_KEYS.USER, INITIAL_USER)
+    loadObjectFromStorage(STORAGE_KEYS.USER, EMPTY_USER)
   );
   const [localFriends, setLocalFriends] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.FRIENDS, createDemoFriends)
+    loadFromStorage(STORAGE_KEYS.FRIENDS, () => [])
   );
   const [localExpenses, setLocalExpenses] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.EXPENSES, createDemoExpenses)
+    loadFromStorage(STORAGE_KEYS.EXPENSES, () => [])
   );
   const [localNotifications, setLocalNotifications] = useState(() =>
-    loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, createDemoNotifications)
+    loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, () => [])
   );
   const [localSettlementRequests, setLocalSettlementRequests] = useState(() =>
     loadFromStorage(STORAGE_KEYS.SETTLEMENT_REQUESTS, () => [])
@@ -257,14 +248,6 @@ export default function App() {
       // Ignore
     }
   }, [pendingQuickAdd, isMainShellReady]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.MODE, dataMode);
-    } catch {
-      // Ignore
-    }
-  }, [dataMode]);
 
   useEffect(() => {
     try {
@@ -417,7 +400,7 @@ export default function App() {
     }
 
     setRealtimeConnected(true);
-    const unsubscribe = subscribeToSplitFeedRealtime(session.user.id, {
+    const unsubscribe = subscribeToOutlaysRealtime(session.user.id, {
       onLedgerChange: async (evt) => {
         try {
           const ledger = await fetchCloudLedger(session.user.id);
@@ -491,7 +474,15 @@ export default function App() {
         upiId: cloudProfile.upi_id || '',
       };
     }
-    return localUser;
+    return {
+      id: 'you',
+      name: cloudProfile?.display_name || localUser.name,
+      handle: cloudProfile?.handle || localUser.handle,
+      avatarId: cloudProfile?.avatar_id || localUser.avatarId,
+      avatarUrl: cloudProfile?.avatar_url || localUser.avatarUrl || googleAvatarUrl || null,
+      accentColor: '#FFFFFF',
+      upiId: cloudProfile?.upi_id || localUser.upiId || '',
+    };
   }, [isCloudActive, cloudProfile, googleAvatarUrl, localUser]);
 
   const friends = isCloudActive ? cloudFriends : localFriends;
@@ -570,6 +561,14 @@ export default function App() {
   const handleSaveExpense = async (savedExpense) => {
     const existing = expenses.find((e) => e.id === savedExpense.id);
     const isEdit = Boolean(existing);
+    if (isEdit) {
+      const perms = getEntryMutationPermissions(existing);
+      if (!perms.canEdit) {
+        showToast('Entry Locked', perms.reason);
+        return;
+      }
+    }
+
     const taggedFriendIds = (savedExpense.splits || [])
       .map((s) => s.memberId)
       .filter((id) => id !== 'you');
@@ -585,10 +584,10 @@ export default function App() {
         triggerPulse(rpcRes?.expense_id || savedExpense.id, taggedFriendIds);
       } catch (err) {
         if (isSchemaMissingError(err)) {
-          setSqlInitialTab('phase3');
+          setSqlInitialTab('phase6');
           setSqlSetupOpen(true);
         } else {
-          showToast('⚠️ CLOUD SAVE FAILED', err.message || 'Could not save expense.');
+          showToast('Save Failed', err.message || 'Could not save entry.');
         }
         setCloudSyncing(false);
         return;
@@ -596,58 +595,42 @@ export default function App() {
         setCloudSyncing(false);
       }
     } else {
-      // Local Mode: append immutable activity audit log + Notification Center entry
       const nowTime = new Date().toLocaleTimeString('en-US', {
         hour: '2-digit',
         minute: '2-digit',
         hour12: true,
       });
 
-      const prevAuditLogs = existing?.auditLogs || [];
-      let nextAuditLogs = prevAuditLogs;
+      const isSharedSplit = savedExpense.type === 'split' && taggedFriendIds.length > 0;
+      const nextStatus = isSharedSplit
+        ? ENTRY_VERIFICATION.PENDING
+        : ENTRY_VERIFICATION.VERIFIED;
 
-      if (savedExpense.type !== 'solo') {
-        const auditEntry = isEdit
-          ? {
-              id: `aud-${Date.now()}`,
-              action: 'edited',
-              actorName: user.name,
-              summaryText: `Edited by ${user.name} from ${formatRupees(
-                existing.totalPaise
-              )} to ${formatRupees(savedExpense.totalPaise)} at ${nowTime}`,
-              oldTotalPaise: existing.totalPaise,
-              newTotalPaise: savedExpense.totalPaise,
-              createdAt: Date.now(),
-            }
-          : {
-              id: `aud-${Date.now()}`,
-              action: 'created',
-              actorName: user.name,
-              summaryText: `Created by ${user.name} (${formatRupees(
-                savedExpense.totalPaise
-              )}) at ${savedExpense.time || nowTime}`,
-              newTotalPaise: savedExpense.totalPaise,
-              createdAt: Date.now(),
-            };
-        nextAuditLogs = [...prevAuditLogs, auditEntry];
-
-        setLocalNotifications((prev) => [
+      const enrichedExpense = {
+        ...savedExpense,
+        createdBy: 'you',
+        verificationStatus: nextStatus,
+        awaitingPartyIds: isSharedSplit ? taggedFriendIds : [],
+        verifiedByPartyIds: ['you'],
+        isLocked: false,
+        integrityHash: computeEntryIntegrityHash({
+          ...savedExpense,
+          verificationStatus: nextStatus,
+        }),
+        auditLogs: [
+          ...(existing?.auditLogs || []),
           {
-            id: `notif-${Date.now()}`,
-            actorName: user.name,
-            expenseId: savedExpense.id,
+            id: `aud-${Date.now()}`,
             action: isEdit ? 'edited' : 'created',
-            title: isEdit ? '✏️ Split Edited' : '⚡ New Split Added',
-            message: auditEntry.summaryText + ` — "${savedExpense.title}"`,
-            amountPaise: savedExpense.totalPaise,
-            isRead: false,
+            actorName: user.name,
+            summaryText: `${isEdit ? 'Edited' : 'Added'} by ${user.name} (${formatRupees(
+              savedExpense.totalPaise
+            )}) • ${nowTime}`,
+            newTotalPaise: savedExpense.totalPaise,
             createdAt: Date.now(),
           },
-          ...prev,
-        ]);
-      }
-
-      const enrichedExpense = { ...savedExpense, auditLogs: nextAuditLogs };
+        ],
+      };
 
       if (isEdit) {
         setLocalExpenses((prev) =>
@@ -665,28 +648,88 @@ export default function App() {
 
     const taggedFriends = (savedExpense.splits || []).filter((s) => s.memberId !== 'you');
     if (savedExpense.type === 'solo' || taggedFriends.length === 0) {
-      showToast(
-        '⚡ SOLO EXPENSE LOGGED',
-        `${savedExpense.title} (${formatRupees(savedExpense.totalPaise)}) added to My True Spend.`
-      );
+      showToast('Saved', `${savedExpense.title} (${formatRupees(savedExpense.totalPaise)})`);
     } else {
-      const firstSplit = taggedFriends[0];
-      const friendName = friendsMap[firstSplit.memberId]?.name || 'Friend';
-      const moreCount = taggedFriends.length > 1 ? ` +${taggedFriends.length - 1} more` : '';
-      const actionVerb = isEdit ? 'updated' : 'logged';
-      const detail =
-        savedExpense.paidBy === 'you'
-          ? `${user.name} ${actionVerb} "${savedExpense.title}" — ${friendName} owes ${formatRupees(firstSplit.amountPaise)}${moreCount}`
-          : `${friendsMap[savedExpense.paidBy]?.name || 'Friend'} paid "${savedExpense.title}" — Your share ${formatRupees(
-              savedExpense.splits.find((s) => s.memberId === 'you')?.amountPaise ?? 0
-            )}`;
-      showToast(`📲 ${friendName.toUpperCase()}'S PHONE`, detail);
-      dispatchBrowserNotification(`SplitFeed • ${friendName}`, detail);
+      const friendName = getFirstName(friendsMap[taggedFriends[0].memberId]?.name);
+      showToast(
+        'Verification Requested',
+        `${savedExpense.title} waits for ${friendName}'s confirmation before updating balances.`
+      );
+      dispatchBrowserNotification(
+        `Outlays • ${friendName}`,
+        `${user.name} added "${savedExpense.title}" (${formatRupees(savedExpense.totalPaise)})`
+      );
     }
+  };
+
+  const handleVerifyEntry = async (expenseId, decision) => {
+    const target = expenses.find((e) => e.id === expenseId);
+    if (!target) return;
+
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        await verifyCloudSharedEntry(expenseId, decision);
+        const ledger = await fetchCloudLedger(session.user.id);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+        triggerPulse(expenseId, []);
+        showToast(
+          decision === 'verify'
+            ? 'Verified & Locked'
+            : decision === 'reject'
+              ? 'Entry Declined'
+              : 'Entry Cancelled',
+          target.title
+        );
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          setSqlInitialTab('phase6');
+          setSqlSetupOpen(true);
+        } else {
+          showToast('Verification Failed', err.message || 'Could not verify entry.');
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+      return;
+    }
+
+    if (decision === 'cancel' && !canCancelPendingEntry(target, 'you')) return;
+    if ((decision === 'verify' || decision === 'reject') && !canVerifyEntry(target, 'you')) {
+      showToast('Counterparty Required', 'Only the other party can verify this entry.');
+      return;
+    }
+
+    setLocalExpenses((prev) =>
+      prev.map((item) => {
+        if (item.id !== expenseId) return item;
+        if (decision === 'cancel') {
+          return { ...item, verificationStatus: ENTRY_VERIFICATION.VOIDED, awaitingPartyIds: [], isLocked: true };
+        }
+        if (decision === 'reject') {
+          return { ...item, verificationStatus: ENTRY_VERIFICATION.REJECTED, awaitingPartyIds: [], isLocked: true };
+        }
+        const remaining = (item.awaitingPartyIds || []).filter((id) => id !== 'you');
+        const nextStatus = remaining.length === 0 ? ENTRY_VERIFICATION.VERIFIED : ENTRY_VERIFICATION.PENDING;
+        return {
+          ...item,
+          awaitingPartyIds: remaining,
+          verifiedByPartyIds: [...(item.verifiedByPartyIds || []), 'you'],
+          verificationStatus: nextStatus,
+          isLocked: nextStatus === ENTRY_VERIFICATION.VERIFIED,
+        };
+      })
+    );
   };
 
   const handleDeleteExpense = async (expenseId) => {
     const target = expenses.find((e) => e.id === expenseId);
+    const perms = getEntryMutationPermissions(target);
+    if (target && !perms.canDelete) {
+      showToast('Immutable Entry', perms.reason);
+      return;
+    }
 
     if (isCloudActive && session?.user?.id) {
       try {
@@ -696,7 +739,7 @@ export default function App() {
         setCloudFriends(ledger.friends);
         setCloudExpenses(ledger.expenses);
       } catch (err) {
-        showToast('⚠️ DELETE FAILED', err.message || 'Could not remove entry.');
+        showToast('Delete Failed', err.message || 'Could not remove entry.');
         setCloudSyncing(false);
         return;
       } finally {
@@ -704,28 +747,10 @@ export default function App() {
       }
     } else {
       setLocalExpenses((prev) => prev.filter((e) => e.id !== expenseId));
-      if (target && target.type !== 'solo') {
-        setLocalNotifications((prev) => [
-          {
-            id: `notif-${Date.now()}`,
-            actorName: user.name,
-            expenseId,
-            action: 'deleted',
-            title: '🗑️ Split Deleted',
-            message: `${user.name} deleted "${target.title}" (${formatRupees(
-              target.totalPaise
-            )}).`,
-            amountPaise: target.totalPaise,
-            isRead: false,
-            createdAt: Date.now(),
-          },
-          ...prev,
-        ]);
-      }
     }
 
     if (target) {
-      showToast('🗑️ ENTRY REMOVED', `Deleted "${target.title}" from ledger.`);
+      showToast('Removed', `Deleted "${target.title}".`);
     }
   };
 
@@ -1016,8 +1041,8 @@ export default function App() {
   const handleAddFriend = async (newFriend) => {
     if (!newFriend?.linkedUserId) {
       showToast(
-        '🔒 VERIFIED USERS ONLY',
-        'Shadow profiles are disabled. Only registered SplitFeed users can be added.'
+        'Verified Users Only',
+        'Only registered Outlays users can be added.'
       );
       return;
     }
@@ -1072,17 +1097,6 @@ export default function App() {
     }
   };
 
-  const handleResetDemo = () => {
-    setLocalFriends(createDemoFriends());
-    setLocalExpenses(createDemoExpenses());
-    setLocalNotifications(createDemoNotifications());
-    setLocalSettlementRequests([]);
-    setFilterType('ALL');
-    setSearchQuery('');
-    setDrawerFriendId(null);
-    showToast('🔄 DEMO DATA RESET', 'Restored fresh local demo ledger & audit logs.');
-  };
-
   const handleMarkOneRead = async (notifId) => {
     if (isCloudActive) {
       setCloudNotifications((prev) =>
@@ -1110,8 +1124,8 @@ export default function App() {
     setBrowserPermission(result);
     if (result === 'granted') {
       dispatchBrowserNotification(
-        'SplitFeed Alerts Active',
-        'You will receive live alerts whenever a friend adds, edits, or deletes a split.'
+        'Outlays Alerts Active',
+        'You will receive alerts for verification requests and settlements.'
       );
     }
   };
@@ -1138,7 +1152,7 @@ export default function App() {
           `Found & linked ${claimedCount} shared friend ledger${claimedCount > 1 ? 's' : ''}!`
         );
       } else {
-        showToast('⚡ WELCOME TO SPLITFEED', `Signed in as ${profile.display_name}`);
+        showToast('Welcome to Outlays', `Signed in as ${profile.display_name}`);
       }
     } catch (err) {
       if (isSchemaMissingError(err)) {
@@ -1172,14 +1186,12 @@ export default function App() {
   // Gate 1: Auth loading splash in Cloud Mode
   if (dataMode === 'cloud' && isSupabaseConfigured && authLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#090A0F] bg-dot-matrix">
+      <div className="flex min-h-screen items-center justify-center bg-black">
         <div className="text-center">
-          <h1 className="font-syne text-2xl font-extrabold text-white">
-            <span className="text-[#FF3366]">Split</span>Feed
+          <h1 className="font-display text-3xl font-bold tracking-tight text-white">
+            Outlays
           </h1>
-          <p className="mt-2 font-mono-num text-xs text-[#00F0FF]">
-            CONNECTING TO SUPABASE...
-          </p>
+          <p className="mt-2 text-sm text-zinc-400">Connecting...</p>
         </div>
       </div>
     );
@@ -1187,14 +1199,7 @@ export default function App() {
 
   // Gate 2: Auth Screen when Cloud Mode is active and not logged in
   if (dataMode === 'cloud' && isSupabaseConfigured && !session) {
-    return (
-      <AuthScreen
-        onUseLocalMode={() => {
-          setDataMode('local');
-          showToast('💾 LOCAL MODE ACTIVE', 'Using offline demo ledger in browser storage.');
-        }}
-      />
-    );
+    return <AuthScreen />;
   }
 
   // Gate 3: Onboarding Screen if signed in & schema exists & profile missing or not onboarded yet
@@ -1223,46 +1228,27 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[#0A0A0C] text-[#F5F5F7]">
+    <div className="min-h-[100dvh] bg-black text-white">
       <NotificationToast toast={toast} onDismiss={() => setToast(null)} />
 
-      <div className="mx-auto flex min-h-[100dvh] max-w-6xl justify-center gap-5 px-0 sm:px-4 sm:py-4 lg:gap-6 lg:px-6 lg:py-6">
+      <div className="mx-auto flex min-h-[100dvh] max-w-6xl justify-center gap-6 px-0 sm:px-4 sm:py-4 lg:px-6 lg:py-6">
         {/* Desktop Left Navigation Rail (lg+) */}
         <aside className="hidden lg:flex lg:w-56 xl:w-60 lg:shrink-0 lg:flex-col lg:justify-between lg:sticky lg:top-6 lg:h-[calc(100dvh-3rem)]">
-          <div className="space-y-5">
-            <div className="flex items-center justify-between px-2">
-              <h1 className="font-display text-[24px] font-bold tracking-tight leading-none">
-                <span className="border-b-2 border-[#EF4444] pb-[1px] text-[#EF4444]">Split</span>
-                <span className="border-b-2 border-white pb-[1px] text-white">Feed</span>
+          <div className="space-y-6">
+            <div className="px-2">
+              <h1 className="font-display text-[26px] font-bold tracking-tight leading-none text-white">
+                Outlays
               </h1>
-              {isSupabaseConfigured && (
-                <button
-                  type="button"
-                  onClick={() => setDataMode((prev) => (prev === 'cloud' ? 'local' : 'cloud'))}
-                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                  title={isCloudActive ? 'Cloud mode (tap for Local)' : 'Local mode (tap for Cloud)'}
-                >
-                  {isCloudActive ? (
-                    realtimeConnected ? (
-                      <Radio className="h-4 w-4 text-[#A3E635]" />
-                    ) : (
-                      <Cloud className="h-4 w-4 text-zinc-300" />
-                    )
-                  ) : (
-                    <HardDrive className="h-4 w-4 text-zinc-400" />
-                  )}
-                </button>
-              )}
             </div>
 
             <nav className="space-y-1.5" aria-label="Desktop Navigation">
               <button
                 type="button"
                 onClick={() => setActiveTab('feed')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-[15px] font-medium transition-colors ${
                   activeTab === 'feed'
-                    ? 'bg-[#18191D] text-white'
-                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                    ? 'bg-white text-black font-semibold'
+                    : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <Home className="h-4 w-4" />
@@ -1272,10 +1258,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('friends')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-[15px] font-medium transition-colors ${
                   activeTab === 'friends'
-                    ? 'bg-[#18191D] text-white'
-                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                    ? 'bg-white text-black font-semibold'
+                    : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <Users className="h-4 w-4" />
@@ -1285,10 +1271,10 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setActiveTab('insights')}
-                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-2.5 text-sm font-medium transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-[15px] font-medium transition-colors ${
                   activeTab === 'insights'
-                    ? 'bg-[#18191D] text-white'
-                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-white'
+                    ? 'bg-white text-black font-semibold'
+                    : 'text-zinc-400 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
                 <BarChart3 className="h-4 w-4" />
@@ -1298,14 +1284,14 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setNotifModalOpen(true)}
-                className="flex w-full items-center justify-between rounded-2xl px-3.5 py-2.5 text-sm font-medium text-zinc-400 transition-colors hover:bg-white/[0.04] hover:text-white"
+                className="flex w-full items-center justify-between rounded-2xl px-3.5 py-3 text-[15px] font-medium text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
               >
                 <span className="flex items-center gap-3">
                   <Bell className="h-4 w-4" />
-                  <span>Alerts</span>
+                  <span>Activity</span>
                 </span>
                 {unreadCount > 0 && (
-                  <span className="rounded-full bg-[#EF4444] px-1.5 py-0.5 font-mono-num text-[10px] font-bold text-white">
+                  <span className="rounded-full bg-white px-2 py-0.5 font-mono-num text-[11px] font-bold text-black">
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
@@ -1315,17 +1301,17 @@ export default function App() {
             <button
               type="button"
               onClick={() => openNewExpense(null)}
-              className="brutal-btn flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3 text-sm font-bold text-[#0A0A0C] transition-opacity hover:opacity-90"
+              className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-[15px] font-bold text-black transition-opacity hover:opacity-90"
             >
               <Plus className="h-4 w-4" strokeWidth={2.5} />
-              <span>Log Expense</span>
+              <span>Add Expense</span>
             </button>
 
             {deferredInstallPrompt && (
               <button
                 type="button"
                 onClick={handleInstallPwa}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-white/10 bg-white/[0.04] py-2 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08]"
+                className="flex w-full items-center justify-center gap-2 rounded-full border border-white/15 bg-white/[0.04] py-2.5 text-xs font-semibold text-zinc-200 hover:bg-white/[0.08]"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span>Install App</span>
@@ -1334,137 +1320,93 @@ export default function App() {
           </div>
 
           {/* Desktop Profile Card Footer */}
-          <div className="ambient-card-neutral flex items-center justify-between gap-2 rounded-2xl p-3">
+          <div className="ambient-card-neutral flex items-center justify-between gap-2 rounded-[22px] p-3.5">
             <button
               type="button"
               onClick={() => setEditProfileOpen(true)}
-              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+              className="flex min-w-0 flex-1 items-center gap-3 text-left"
               title="Edit Profile"
             >
               <FunkyLogo
                 avatarId={user.avatarId}
                 avatarUrl={user.avatarUrl}
-                accentColor={user.accentColor}
-                size={34}
+                accentColor="#FFFFFF"
+                size={38}
               />
               <div className="min-w-0">
-                <p className="truncate text-xs font-semibold text-white">{user.name}</p>
-                <p className="truncate font-mono-num text-[10px] text-zinc-400">{user.handle}</p>
+                <p className="truncate text-sm font-semibold text-white">
+                  {getFirstName(user.name, 'You')}
+                </p>
+                <p className="truncate font-mono-num text-[11px] text-zinc-400">{user.handle}</p>
               </div>
             </button>
-            {isCloudActive ? (
+            {isCloudActive && (
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                className="rounded-xl p-2 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
                 title="Sign out"
               >
                 <LogOut className="h-4 w-4" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleResetDemo}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-                title="Reset Demo"
-              >
-                <RotateCcw className="h-4 w-4" />
               </button>
             )}
           </div>
         </aside>
 
-        {/* Main Adaptive Shell (Phone -> Tablet -> Desktop Center Feed) */}
-        <div className="relative flex min-h-[100dvh] w-full flex-1 flex-col bg-[#0A0A0C] sm:max-w-xl md:max-w-2xl sm:min-h-[calc(100dvh-2rem)] sm:rounded-[26px] sm:border sm:border-white/[0.06] lg:min-h-[calc(100dvh-3rem)]">
-          {/* Mobile & Tablet Header (hidden on lg+ desktop where sidebar takes over) */}
-          <header className="safe-top sticky top-0 z-20 flex items-center justify-between bg-[#0A0A0C]/95 px-4 pb-3 backdrop-blur-md sm:rounded-t-[26px] lg:hidden">
-            <div className="flex w-16 items-center">
-              {isSupabaseConfigured && (
-                <button
-                  type="button"
-                  onClick={() => setDataMode((prev) => (prev === 'cloud' ? 'local' : 'cloud'))}
-                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                  title={isCloudActive ? 'Cloud mode (tap for Local)' : 'Local mode (tap for Cloud)'}
-                  aria-label="Toggle Cloud or Local mode"
-                >
-                  {isCloudActive ? (
-                    realtimeConnected ? (
-                      <Radio className="h-4 w-4 text-[#A3E635]" />
-                    ) : (
-                      <Cloud className="h-4 w-4 text-zinc-300" />
-                    )
-                  ) : (
-                    <HardDrive className="h-4 w-4 text-zinc-400" />
-                  )}
-                </button>
-              )}
-            </div>
-
-            <h1 className="font-display text-[21px] sm:text-[22px] font-bold tracking-tight leading-none">
-              <span className="border-b-2 border-[#EF4444] pb-[1px] text-[#EF4444]">Split</span>
-              <span className="border-b-2 border-white pb-[1px] text-white">Feed</span>
+        {/* Main Adaptive Shell */}
+        <div className="relative flex min-h-[100dvh] w-full flex-1 flex-col bg-black sm:max-w-xl md:max-w-2xl sm:min-h-[calc(100dvh-2rem)] sm:rounded-[28px] sm:border sm:border-white/[0.08] lg:min-h-[calc(100dvh-3rem)]">
+          {/* Mobile & Tablet Header */}
+          <header className="safe-top sticky top-0 z-20 flex items-center justify-between bg-black/95 px-5 pb-3.5 backdrop-blur-md sm:rounded-t-[28px] lg:hidden">
+            <h1 className="font-display text-2xl font-bold tracking-tight leading-none text-white">
+              Outlays
             </h1>
 
-            <div className="flex w-16 items-center justify-end gap-1">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => setNotifModalOpen(true)}
-                className="relative rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                title="Alerts"
+                className="relative rounded-full p-2 text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
+                title="Activity"
                 aria-label="Notifications"
               >
-                <Bell className="h-4 w-4" />
+                <Bell className="h-5 w-5" />
                 {unreadCount > 0 && (
-                  <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#EF4444]" />
+                  <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-white" />
                 )}
               </button>
 
-              {isCloudActive ? (
+              {isCloudActive && (
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="rounded-full p-2 text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
                   title="Sign out"
                   aria-label="Sign out"
                 >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleResetDemo}
-                  className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-white"
-                  title="Reset Demo"
-                  aria-label="Reset Demo"
-                >
-                  <RotateCcw className="h-4 w-4" />
+                  <LogOut className="h-5 w-5" />
                 </button>
               )}
             </div>
           </header>
 
-          {/* Optional Phase 3 / 2-Step SQL Upgrade Bar */}
+          {/* Optional SQL Setup Prompt (only when DB migration is missing) */}
           {isCloudActive && (needsPhase3Migration || needsPhase5Migration) && (
-            <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.03] px-4 py-1.5 text-[11px] text-zinc-300">
-              <span>
-                {needsPhase5Migration
-                  ? 'Run 2-Step Settle SQL in Supabase to enable mutual settlement approvals'
-                  : 'Run Phase 3 SQL'}
-              </span>
+            <div className="flex items-center justify-between border-b border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs text-zinc-300">
+              <span>Database update needed for mutual verification</span>
               <button
                 type="button"
                 onClick={() => {
-                  setSqlInitialTab(needsPhase5Migration ? 'phase5' : 'phase3');
+                  setSqlInitialTab('phase6');
                   setSqlSetupOpen(true);
                 }}
-                className="font-mono-num text-[10px] font-bold text-white underline"
+                className="font-semibold text-white underline"
               >
-                SQL
+                Setup SQL
               </button>
             </div>
           )}
 
-          {/* Pinned Stories Bar */}
+          {/* Bigger Stories Bar (First Name Only) */}
           <StoriesBar
             user={user}
             friends={friends}
@@ -1484,21 +1426,20 @@ export default function App() {
           <main className="flex-1 pb-24 lg:pb-6">
             {activeTab === 'feed' ? (
               <>
-                {/* Minimal Ambient Bento Strip */}
+                {/* Minimal Monochrome Summary Strip */}
                 <section
                   aria-label="Balances"
-                  className="grid grid-cols-3 gap-2 px-3 pt-3 sm:gap-3 sm:px-4"
+                  className="grid grid-cols-3 gap-2.5 px-4 pt-4"
                 >
                   <button
                     type="button"
                     onClick={() => setActiveTab('insights')}
-                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
-                    title="View category insights"
+                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
                   >
-                    <span className="block text-[10.5px] font-medium text-zinc-400">
-                      Your Spend
+                    <span className="block text-xs font-medium text-zinc-400">
+                      Spent
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-white sm:text-[16px]">
+                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-white sm:text-[19px]">
                       {formatRupees(ledgerSummary.myTrueSpendPaise)}
                     </p>
                   </button>
@@ -1506,13 +1447,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('insights')}
-                    className="ambient-card-lime brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
-                    title="View who owes you"
+                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
                   >
-                    <span className="block text-[10.5px] font-medium text-zinc-400">
-                      Owed to You
+                    <span className="block text-xs font-medium text-zinc-400">
+                      Owed
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-[#A3E635] sm:text-[16px]">
+                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-white sm:text-[19px]">
                       +{formatRupees(ledgerSummary.totalToReceivePaise)}
                     </p>
                   </button>
@@ -1520,59 +1460,59 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('insights')}
-                    className="ambient-card-red brutal-card-hover min-w-0 rounded-2xl p-3 text-left sm:p-3.5"
-                    title="View who you owe"
+                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
                   >
-                    <span className="block text-[10.5px] font-medium text-zinc-400">
-                      You Owe
+                    <span className="block text-xs font-medium text-zinc-400">
+                      You owe
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[14px] font-bold text-[#EF4444] sm:text-[16px]">
+                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-zinc-300 sm:text-[19px]">
                       -{formatRupees(ledgerSummary.totalToPayPaise)}
                     </p>
                   </button>
                 </section>
 
-                {/* Pending 2-Step Settlement Approvals Banner */}
+                {/* Pending Mutual Settlement Approvals */}
                 {pendingSettlementRequests.length > 0 && (
                   <section
                     aria-label="Pending Settlement Approvals"
-                    className="space-y-2 px-3 pt-3 sm:px-4"
+                    className="space-y-2.5 px-4 pt-3.5"
                   >
                     {pendingSettlementRequests.map((req) => {
                       const f = friendsMap[req.friendId] || {
                         id: req.friendId,
                         name: 'Friend',
                       };
+                      const first = getFirstName(f.name);
                       const youApprove = canApproveSettlementRequest(req, 'you');
                       const methodLabel = req.method === 'upi' ? 'UPI' : 'Cash';
-                      const payerLabel = req.payerActor === 'you' ? 'You' : f.name;
-                      const receiverLabel = req.recipientActor === 'you' ? 'You' : f.name;
+                      const payerLabel = req.payerActor === 'you' ? 'You' : first;
+                      const receiverLabel = req.recipientActor === 'you' ? 'You' : first;
 
                       return (
                         <div
                           key={req.id}
-                          className="rounded-2xl border border-[#FACC15]/30 bg-[#FACC15]/[0.07] p-3"
+                          className="rounded-[22px] border border-white/20 bg-white/[0.05] p-4"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase text-[#FACC15]">
-                              <Clock className="h-3.5 w-3.5" />
+                            <span className="flex items-center gap-2 text-xs font-semibold text-white">
+                              <Clock className="h-4 w-4 text-zinc-300" />
                               <span>
                                 {youApprove
-                                  ? `Step 2 Approval Needed • ${f.name}`
-                                  : `Step 1 Sent • Waiting for ${f.name}`}
+                                  ? `Approve settlement · ${first}`
+                                  : `Waiting for ${first}`}
                               </span>
                             </span>
-                            <span className="font-mono-num text-xs font-bold text-white">
+                            <span className="font-mono-num text-base font-bold text-white">
                               {formatRupees(req.amountPaise)}
                             </span>
                           </div>
 
-                          <p className="mt-1 text-[11px] text-zinc-300">
-                            {payerLabel} → {receiverLabel} ({methodLabel})
-                            {req.utr ? ` • UTR ${req.utr}` : ''}
+                          <p className="mt-1 text-xs text-zinc-400">
+                            {payerLabel} → {receiverLabel} · {methodLabel}
+                            {req.utr ? ` · ${req.utr}` : ''}
                           </p>
 
-                          <div className="mt-2 flex flex-wrap gap-1.5">
+                          <div className="mt-3 flex flex-wrap gap-2">
                             {youApprove ? (
                               <>
                                 <button
@@ -1580,7 +1520,7 @@ export default function App() {
                                   onClick={() =>
                                     handleRespondSettlementRequest(req.id, 'approve')
                                   }
-                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#0A0A0C] hover:opacity-90"
+                                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black hover:opacity-90"
                                 >
                                   <CheckCircle2 className="h-3.5 w-3.5" />
                                   <span>Approve &amp; Settle</span>
@@ -1590,39 +1530,22 @@ export default function App() {
                                   onClick={() =>
                                     handleRespondSettlementRequest(req.id, 'reject')
                                   }
-                                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#EF4444] hover:bg-[#EF4444]/20"
+                                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10"
                                 >
                                   <XCircle className="h-3.5 w-3.5" />
                                   <span>Decline</span>
                                 </button>
                               </>
                             ) : (
-                              <>
-                                {!isCloudActive && (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleRespondSettlementRequest(
-                                        req.id,
-                                        'simulate_approve'
-                                      )
-                                    }
-                                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[10.5px] font-bold text-[#0A0A0C] hover:opacity-90"
-                                  >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
-                                    <span>Simulate {f.name} Approval (Demo)</span>
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleRespondSettlementRequest(req.id, 'cancel')
-                                  }
-                                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 font-mono-num text-[10.5px] font-semibold text-zinc-200 hover:bg-white/[0.12]"
-                                >
-                                  <span>Cancel</span>
-                                </button>
-                              </>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleRespondSettlementRequest(req.id, 'cancel')
+                                }
+                                className="inline-flex items-center justify-center rounded-full border border-white/15 px-4 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/10"
+                              >
+                                Cancel
+                              </button>
                             )}
                           </div>
                         </div>
@@ -1631,8 +1554,8 @@ export default function App() {
                   </section>
                 )}
 
-                {/* Responsive Filter Pills + Search (stacks cleanly on narrow phones, single row on sm+) */}
-                <section className="flex flex-col gap-2 px-3 pt-2.5 sm:flex-row sm:items-center sm:px-4">
+                {/* Filter Pills + Search */}
+                <section className="flex flex-col gap-2.5 px-4 pt-3.5 sm:flex-row sm:items-center">
                   <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
                     {[
                       { id: 'ALL', label: 'All' },
@@ -1646,10 +1569,10 @@ export default function App() {
                           key={pill.id}
                           type="button"
                           onClick={() => setFilterType(pill.id)}
-                          className={`shrink-0 rounded-full px-3 py-1 text-[11px] font-medium transition-colors ${
+                          className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
                             active
-                              ? 'bg-white text-[#0A0A0C]'
-                              : 'bg-white/[0.04] text-zinc-400 hover:text-white'
+                              ? 'bg-white text-black font-semibold'
+                              : 'bg-white/[0.06] text-zinc-400 hover:text-white'
                           }`}
                         >
                           {pill.label}
@@ -1659,59 +1582,54 @@ export default function App() {
                   </div>
 
                   <div className="relative flex-1">
-                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-500" />
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
                     <input
                       type="text"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder="Search..."
-                      className="w-full rounded-full border border-white/[0.06] bg-[#141518] py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-zinc-500 focus:border-white/25 focus:outline-none"
+                      className="w-full rounded-full border border-white/[0.08] bg-[#0F0F13] py-2 pl-9 pr-8 text-sm text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
                     />
                     {searchQuery && (
                       <button
                         type="button"
                         onClick={() => setSearchQuery('')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
                         aria-label="Clear search"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-4 w-4" />
                       </button>
                     )}
                   </div>
                 </section>
 
                 {/* Date-Wise Feed */}
-                <section aria-label="Expense Feed" className="mt-3 space-y-4 px-3 sm:px-4">
+                <section aria-label="Expense Feed" className="mt-4 space-y-5 px-4">
                   {groupedFeed.length === 0 ? (
-                    <div className="brutal-card rounded-2xl p-8 text-center">
-                      <p className="text-sm font-semibold text-zinc-200">
-                        No expenses yet
-                      </p>
-                      <p className="mt-1 text-xs text-zinc-500">
-                        Log a solo spend or split a bill with friends to see it here.
-                      </p>
+                    <div className="brutal-card rounded-[24px] p-10 text-center">
+                      <p className="text-base font-semibold text-white">No entries yet</p>
                       <button
                         type="button"
                         onClick={() => openNewExpense(null)}
-                        className="brutal-btn mt-4 inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-[#0A0A0C] hover:opacity-90"
+                        className="brutal-btn mt-4 inline-flex items-center gap-2 rounded-full bg-white px-5 py-2.5 text-sm font-bold text-black hover:opacity-90"
                       >
-                        <Plus className="h-3.5 w-3.5" strokeWidth={2.5} />
+                        <Plus className="h-4 w-4" strokeWidth={2.5} />
                         <span>Add Expense</span>
                       </button>
                     </div>
                   ) : (
                     groupedFeed.map((group) => (
-                      <div key={group.date} className="space-y-2">
-                        <div className="sticky top-[52px] z-10 flex items-center justify-between bg-[#0A0A0C]/95 px-1 py-1.5 backdrop-blur lg:top-0">
-                          <span className="font-display text-xs font-semibold text-zinc-300">
+                      <div key={group.date} className="space-y-2.5">
+                        <div className="sticky top-[56px] z-10 flex items-center justify-between bg-black/95 px-1 py-1.5 backdrop-blur lg:top-0">
+                          <span className="font-display text-sm font-semibold text-zinc-300">
                             {formatDateShort(group.date)}
                           </span>
-                          <span className="font-mono-num text-[11px] text-zinc-500">
-                            Spend {formatRupees(group.dayTrueSpendPaise)}
+                          <span className="font-mono-num text-xs text-zinc-500">
+                            {formatRupees(group.dayTrueSpendPaise)}
                           </span>
                         </div>
 
-                        <div className="space-y-2">
+                        <div className="space-y-2.5">
                           {group.items.map((expense) => (
                             <FeedCard
                               key={expense.id}
@@ -1720,6 +1638,7 @@ export default function App() {
                               isPulsing={pulsingExpenseIds.includes(expense.id)}
                               onEdit={openEditExpense}
                               onDelete={handleDeleteExpense}
+                              onVerifyEntry={handleVerifyEntry}
                               onSelectFriend={(fid) => setDrawerFriendId(fid)}
                             />
                           ))}
@@ -1739,108 +1658,92 @@ export default function App() {
                 onExportToast={(header, msg) => showToast(header, msg)}
               />
             ) : (
-              /* Friends Directory Tab — 1-col on mobile, 2-col grid on tablet+ */
-              <section className="space-y-3 p-3 sm:p-4">
+              /* Friends Directory Tab */
+              <section className="space-y-4 p-4">
                 <div className="flex items-center justify-between px-1">
-                  <h2 className="font-display text-sm font-semibold text-zinc-200">
+                  <h2 className="font-display text-base font-semibold text-white">
                     Friends ({friends.length})
                   </h2>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setEditProfileOpen(true)}
-                      className="rounded-full border border-white/[0.08] px-3 py-1 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+                      className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
                     >
-                      My Profile
+                      Profile
                     </button>
                     <button
                       type="button"
                       onClick={() => setAddFriendOpen(true)}
-                      className="rounded-full bg-white px-3 py-1 text-xs font-bold text-[#0A0A0C] hover:opacity-90"
+                      className="rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-black hover:opacity-90"
                     >
-                      + Add Friend
+                      + Add
                     </button>
                   </div>
                 </div>
 
                 {friends.length === 0 ? (
-                  <div className="brutal-card rounded-2xl p-6 text-center text-xs text-zinc-500">
+                  <div className="brutal-card rounded-[24px] p-8 text-center text-sm text-zinc-500">
                     No friends yet.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {friends.map((friend) => {
                       const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
                       return (
                         <div
                           key={friend.id}
-                          className="brutal-card brutal-card-hover flex w-full items-center justify-between gap-2 rounded-2xl p-3"
+                          className="brutal-card brutal-card-hover flex w-full items-center justify-between gap-2 rounded-[22px] p-3.5"
                         >
                           <button
                             type="button"
                             onClick={() => setDrawerFriendId(friend.id)}
                             className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
-                              <div
-                                className={`shrink-0 rounded-full p-[2px] ${
-                                  s.netPaise > 0
-                                    ? 'border-2 border-[#A3E635]/80'
-                                    : s.netPaise < 0
-                                      ? 'border-2 border-[#EF4444]/85'
-                                      : 'border border-dashed border-zinc-700'
-                                }`}
-                              >
+                            <div className="flex min-w-0 items-center gap-3">
+                              <div className="shrink-0 rounded-full border border-white/20 p-[2px]">
                                 <FunkyLogo
                                   avatarId={friend.avatarId}
                                   avatarUrl={friend.avatarUrl}
                                   accentColor="#E4E4E7"
-                                  size={38}
+                                  size={42}
                                 />
                               </div>
                               <div className="min-w-0">
-                                <p className="truncate text-sm font-semibold text-white">{friend.name}</p>
-                                <p className="truncate font-mono-num text-[10px] text-zinc-500">
+                                <p className="truncate text-[15px] font-semibold text-white">
+                                  {friend.name}
+                                </p>
+                                <p className="truncate font-mono-num text-xs text-zinc-500">
                                   {friend.handle}
                                 </p>
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <div className="text-right">
-                                <span
-                                  className={`block font-mono-num text-xs font-bold ${
-                                    s.netPaise > 0
-                                      ? 'text-[#A3E635]'
-                                      : s.netPaise < 0
-                                        ? 'text-[#EF4444]'
-                                        : 'text-zinc-400'
-                                  }`}
-                                >
-                                  {s.netPaise === 0
-                                    ? '₹0'
-                                    : formatRupees(s.netPaise, { signed: true })}
-                                </span>
-                                <span className="block font-mono-num text-[9.5px] text-zinc-500">
-                                  {s.netPaise > 0
-                                    ? 'Owes you'
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span
+                                className={`font-mono-num text-sm font-bold ${
+                                  s.netPaise > 0
+                                    ? 'text-white'
                                     : s.netPaise < 0
-                                      ? 'You owe'
-                                      : 'Settled'}
-                                </span>
-                              </div>
-                              <ArrowRight className="h-3.5 w-3.5 text-zinc-600" />
+                                      ? 'text-zinc-300'
+                                      : 'text-zinc-500'
+                                }`}
+                              >
+                                {s.netPaise === 0
+                                  ? '₹0'
+                                  : formatRupees(s.netPaise, { signed: true })}
+                              </span>
+                              <ArrowRight className="h-4 w-4 text-zinc-600" />
                             </div>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setDrawerFriendId(friend.id)}
-                            className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:bg-[#EF4444]/10 hover:text-[#EF4444]"
-                            aria-label={`Remove ${friend.name}`}
-                            title={`Open ${friend.name} to remove`}
+                            className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:text-white"
+                            aria-label={`Open ${friend.name}`}
                           >
-                            <Trash2 className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
                       );
@@ -1851,45 +1754,45 @@ export default function App() {
             )}
           </main>
 
-          {/* Bottom Docked Navigation (Phones & Tablets < lg; hidden on Desktop) */}
+          {/* Bottom Docked Navigation (Phones & Tablets < lg) */}
           <nav
             aria-label="Primary Navigation"
-            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.06] bg-[#0A0A0C]/95 px-4 pt-2 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[26px] lg:hidden"
+            className="safe-bottom fixed bottom-0 left-0 right-0 z-30 mx-auto flex w-full items-center justify-around border-t border-white/[0.08] bg-black/95 px-4 pt-2.5 backdrop-blur-md sm:sticky sm:max-w-xl md:max-w-2xl sm:rounded-b-[28px] lg:hidden"
           >
             <button
               type="button"
               onClick={() => setActiveTab('feed')}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-4 py-1.5 transition-colors ${
                 activeTab === 'feed'
-                  ? 'bg-[#1D1E22] text-white'
-                  : 'text-zinc-500 hover:text-zinc-200'
+                  ? 'bg-white text-black font-semibold'
+                  : 'text-zinc-500 hover:text-white'
               }`}
               aria-label="Feed"
             >
-              <Home className="h-4.5 w-4.5" />
-              <span className="text-[10px] font-medium leading-none">Feed</span>
+              <Home className="h-5 w-5" />
+              <span className="text-[11px] leading-none">Feed</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('insights')}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-4 py-1.5 transition-colors ${
                 activeTab === 'insights'
-                  ? 'bg-[#1D1E22] text-white'
-                  : 'text-zinc-500 hover:text-zinc-200'
+                  ? 'bg-white text-black font-semibold'
+                  : 'text-zinc-500 hover:text-white'
               }`}
               aria-label="Insights"
             >
-              <BarChart3 className="h-4.5 w-4.5" />
-              <span className="text-[10px] font-medium leading-none">Insights</span>
+              <BarChart3 className="h-5 w-5" />
+              <span className="text-[11px] leading-none">Insights</span>
             </button>
 
             <button
               type="button"
               onClick={() => openNewExpense(null)}
-              className="brutal-btn flex h-11 w-11 items-center justify-center rounded-full bg-white text-[#0A0A0C] shadow-lg transition-transform"
-              aria-label="Log Expense"
-              title="Log Expense"
+              className="brutal-btn flex h-12 w-12 items-center justify-center rounded-full bg-white text-black shadow-lg transition-transform"
+              aria-label="Add Expense"
+              title="Add Expense"
             >
               <Plus className="h-5 w-5" strokeWidth={2.5} />
             </button>
@@ -1897,15 +1800,15 @@ export default function App() {
             <button
               type="button"
               onClick={() => setActiveTab('friends')}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-2xl px-3.5 py-1.5 transition-colors ${
+              className={`flex flex-col items-center justify-center gap-1 rounded-2xl px-4 py-1.5 transition-colors ${
                 activeTab === 'friends'
-                  ? 'bg-[#1D1E22] text-white'
-                  : 'text-zinc-500 hover:text-zinc-200'
+                  ? 'bg-white text-black font-semibold'
+                  : 'text-zinc-500 hover:text-white'
               }`}
               aria-label="Friends"
             >
-              <Users className="h-4.5 w-4.5" />
-              <span className="text-[10px] font-medium leading-none">Friends</span>
+              <Users className="h-5 w-5" />
+              <span className="text-[11px] leading-none">Friends</span>
             </button>
           </nav>
         </div>
@@ -1913,11 +1816,8 @@ export default function App() {
         {/* Desktop Companion Side Panel */}
         <DiagnosticsPanel
           friends={friends}
-          expenses={expenses}
           ledgerSummary={ledgerSummary}
           onSelectFriend={(fid) => setDrawerFriendId(fid)}
-          dataMode={isCloudActive ? 'cloud' : 'local'}
-          realtimeConnected={realtimeConnected}
         />
       </div>
 
@@ -1941,12 +1841,11 @@ export default function App() {
         stats={activeDrawerFriend ? ledgerSummary.byFriend[activeDrawerFriend.id] : null}
         sharedExpenses={activeDrawerExpenses}
         pendingRequests={pendingSettlementRequests}
-        isCloudActive={isCloudActive}
-        user={user}
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
         onRespondSettlementRequest={handleRespondSettlementRequest}
+        onVerifyEntry={handleVerifyEntry}
         onRemoveFriend={handleRemoveFriend}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
@@ -1984,7 +1883,7 @@ export default function App() {
             initialAvatarId={user.avatarId}
             initialAvatarUrl={user.avatarUrl || null}
             googleAvatarUrl={isCloudActive ? googleAvatarUrl : null}
-            initialAccentColor={user.accentColor}
+            initialAccentColor="#FFFFFF"
             isEditing
             isCloudActive={isCloudActive}
             onClose={() => setEditProfileOpen(false)}
@@ -1999,9 +1898,9 @@ export default function App() {
                   upiId: fields.upiId || '',
                   avatarId: fields.avatarId,
                   avatarUrl: fields.avatarUrl || null,
-                  accentColor: fields.accentColor,
+                  accentColor: '#FFFFFF',
                 }));
-                showToast('⚡ PROFILE UPDATED', `Updated profile for ${fields.displayName}`);
+                showToast('Profile Updated', `Updated profile for ${fields.displayName}`);
               }
               setEditProfileOpen(false);
             }}
@@ -2036,10 +1935,6 @@ export default function App() {
         initialTab={sqlInitialTab}
         onClose={() => setSqlSetupOpen(false)}
         onRetrySync={() => syncCloudState(session)}
-        onSwitchLocal={() => {
-          setSqlSetupOpen(false);
-          setDataMode('local');
-        }}
       />
     </div>
   );

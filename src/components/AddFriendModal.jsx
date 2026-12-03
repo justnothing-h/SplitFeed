@@ -5,7 +5,7 @@ import { searchRegisteredUsers } from '../lib/cloudAdapter.js';
 
 /**
  * Verified-Only Add Friend Modal:
- * - Only registered SplitFeed users can be added (Shadow profiles disabled).
+ * - Only registered Outlays users can be added.
  */
 export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = false }) {
   const [directoryQuery, setDirectoryQuery] = useState('');
@@ -78,13 +78,13 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
         </div>
 
         {!isCloudActive ? (
-          <div className="mt-4 rounded-2xl border border-white/[0.08] bg-[#141518] p-4 text-center">
-            <ShieldCheck className="mx-auto h-6 w-6 text-zinc-400" />
-            <p className="mt-2 text-xs font-medium text-white">
-              Verified Cloud Account Required
+          <div className="mt-4 rounded-2xl border border-white/10 bg-[#111114] p-5 text-center">
+            <ShieldCheck className="mx-auto h-6 w-6 text-zinc-300" />
+            <p className="mt-2.5 text-sm font-semibold text-white">
+              Sign In Required
             </p>
-            <p className="mt-1 text-[11px] text-zinc-400">
-              Only registered SplitFeed users can be added as friends (shadow profiles are disabled). Switch to Cloud Mode and sign in to add registered friends.
+            <p className="mt-1 text-xs text-zinc-400">
+              Sign in to Outlays to search and connect with registered users.
             </p>
           </div>
         ) : (
@@ -108,8 +108,8 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
                 </p>
               ) : directoryResults.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-white/[0.08] p-5 text-center">
-                  <p className="text-xs font-medium text-zinc-300">
-                    No registered SplitFeed user matched.
+                  <p className="text-sm font-medium text-zinc-200">
+                    No matching Outlays user found.
                   </p>
                   <p className="mt-1 text-[11px] text-zinc-500">
                     Only signed-up users can be added. Ask your friend to register first.

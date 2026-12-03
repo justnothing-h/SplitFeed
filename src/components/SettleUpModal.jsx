@@ -35,7 +35,7 @@ import {
   createUpiDiagnosticEntry,
 } from '../engine/upiPayment.js';
 
-const UPI_STORAGE_KEY = 'splitfeed_friend_upi_map_v1';
+const UPI_STORAGE_KEY = 'outlays_friend_upi_map_v1';
 const PAYMENT_VERIFY_URL = import.meta.env.VITE_PAYMENT_VERIFY_URL || '';
 
 function loadSavedUpi(key) {
@@ -108,7 +108,7 @@ export function SettleUpModal({
 
   useEffect(() => {
     if (!isOpen || !friend) return;
-    const freshRef = generateTransactionRef('SF');
+    const freshRef = generateTransactionRef('OL');
     autoSettledRef.current = false;
     setAmountInput(paiseToInputString(absNetPaise));
     setMethod('upi');
@@ -137,7 +137,7 @@ export function SettleUpModal({
     setUtrRef('');
     setStatusReason('');
     setCashConfirmed(false);
-    setTxRef(generateTransactionRef('SF'));
+    setTxRef(generateTransactionRef('OL'));
   }, [amountInput, upiId, method, isOpen]);
 
   const settlePaise = rupeesToPaise(amountInput);
@@ -148,9 +148,9 @@ export function SettleUpModal({
   const { dynamicUri, staticUri, selectedUri } = hasValidUpi
     ? resolveUpiQrSelection({
         upiId: upiId.trim(),
-        payeeName: youOweFriend ? friend?.name : user?.name || 'SplitFeed',
+        payeeName: youOweFriend ? friend?.name : user?.name || 'Outlays',
         amountPaise: isValidAmount ? settlePaise : 0,
-        note: `SplitFeed settle ${friend?.name || 'Friend'}`,
+        note: `Outlays settle ${friend?.name || 'Friend'}`,
         txRef,
         includeAmountInQr,
       })
@@ -453,7 +453,7 @@ export function SettleUpModal({
     ? `https://wa.me/?text=${encodeURIComponent(
         `Hey ${friend.name}, please pay ${
           isValidAmount ? formatRupees(settlePaise) : 'your pending balance'
-        } on SplitFeed to UPI ID: ${upiId.trim()} (Ref: ${txRef})`
+        } on Outlays to UPI ID: ${upiId.trim()} (Ref: ${txRef})`
       )}`
     : '';
 

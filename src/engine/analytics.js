@@ -3,7 +3,7 @@ import {
   computeLedgerSummary,
   formatRupees,
 } from './ledger.js';
-import { CATEGORIES } from '../data/demoData.js';
+import { CATEGORIES } from '../data/constants.js';
 import {
   PAYMENT_STATUS,
   isValidUpiId,
@@ -50,6 +50,7 @@ export function computeMonthlyCategoryBreakdown(expenses, monthKey = 'ALL') {
 
   for (const exp of expenses) {
     if (exp.type === 'settlement') continue;
+    if (exp.verificationStatus && exp.verificationStatus !== 'verified') continue;
     if (monthKey !== 'ALL' && (!exp.date || !exp.date.startsWith(monthKey))) {
       continue;
     }
