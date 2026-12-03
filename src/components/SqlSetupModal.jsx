@@ -2,9 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { Database, Copy, Check, RefreshCw, X } from 'lucide-react';
 import schemaSql from '../../supabase/schema.sql?raw';
 import phase3Sql from '../../supabase/phase3_realtime_audit.sql?raw';
+import phase5Sql from '../../supabase/phase5_two_step_settlement.sql?raw';
 
 /**
- * Shown in Cloud Mode if Phase 2 base tables or Phase 3 Realtime/Audit tables aren't created yet.
+ * Shown in Cloud Mode if base tables, Realtime/Audit, or Two-Step Settlement RPCs aren't created yet.
  */
 export function SqlSetupModal({
   isOpen,
@@ -14,7 +15,7 @@ export function SqlSetupModal({
   onSwitchLocal,
 }) {
   const [copied, setCopied] = useState(false);
-  const [activeSqlTab, setActiveSqlTab] = useState(initialTab); // 'phase2' | 'phase3'
+  const [activeSqlTab, setActiveSqlTab] = useState(initialTab); // 'phase2' | 'phase3' | 'phase5'
 
   useEffect(() => {
     if (isOpen) {
@@ -25,9 +26,18 @@ export function SqlSetupModal({
 
   if (!isOpen) return null;
 
-  const activeSql = activeSqlTab === 'phase3' ? phase3Sql : schemaSql;
+  const activeSql =
+    activeSqlTab === 'phase5'
+      ? phase5Sql
+      : activeSqlTab === 'phase3'
+        ? phase3Sql
+        : schemaSql;
   const activeFilename =
-    activeSqlTab === 'phase3' ? 'supabase/phase3_realtime_audit.sql' : 'supabase/schema.sql';
+    activeSqlTab === 'phase5'
+      ? 'supabase/phase5_two_step_settlement.sql'
+      : activeSqlTab === 'phase3'
+        ? 'supabase/phase3_realtime_audit.sql'
+        : 'supabase/schema.sql';
 
   const handleCopy = async () => {
     try {
@@ -63,18 +73,18 @@ export function SqlSetupModal({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-xl bg-[#090A0F] p-1">
+        <div className="mt-3 grid grid-cols-3 gap-1.5 rounded-xl bg-[#090A0F] p-1">
           <button
             type="button"
             onClick={() => {
               setActiveSqlTab('phase2');
               setCopied(false);
             }}
-            className={`rounded-lg py-1.5 font-mono-num text-[10.5px] font-bold ${
+            className={`rounded-lg py-1.5 font-mono-num text-[10px] font-bold ${
               activeSqlTab === 'phase2' ? 'bg-[#202331] text-[#00F0FF]' : 'text-slate-400'
             }`}
           >
-            Phase 2 Base Schema
+            Phase 2 Base
           </button>
           <button
             type="button"
@@ -82,18 +92,32 @@ export function SqlSetupModal({
               setActiveSqlTab('phase3');
               setCopied(false);
             }}
-            className={`rounded-lg py-1.5 font-mono-num text-[10.5px] font-bold ${
+            className={`rounded-lg py-1.5 font-mono-num text-[10px] font-bold ${
               activeSqlTab === 'phase3' ? 'bg-[#202331] text-[#CCFF00]' : 'text-slate-400'
             }`}
           >
-            Phase 3 Realtime + Audit
+            Phase 3 Realtime
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveSqlTab('phase5');
+              setCopied(false);
+            }}
+            className={`rounded-lg py-1.5 font-mono-num text-[10px] font-bold ${
+              activeSqlTab === 'phase5' ? 'bg-[#202331] text-[#A3E635]' : 'text-slate-400'
+            }`}
+          >
+            2-Step Settle
           </button>
         </div>
 
         <p className="mt-3 text-xs leading-relaxed text-slate-300">
-          {activeSqlTab === 'phase3'
-            ? 'Run this Phase 3 migration in Supabase SQL Editor to enable Realtime live sync, Immutable Audit Logs, and Notification Center alerts.'
-            : 'If setting up for the first time, run Base Schema first, then run Phase 3 Realtime + Audit.'}
+          {activeSqlTab === 'phase5'
+            ? 'Run this migration in Supabase SQL Editor to enable Two-Step Mutual Approval Settlements (`settlement_requests` table + atomic approval RPCs).'
+            : activeSqlTab === 'phase3'
+              ? 'Run this Phase 3 migration in Supabase SQL Editor to enable Realtime live sync, Immutable Audit Logs, and Notification Center alerts.'
+              : 'If setting up for the first time, run Base Schema first, then Phase 3 Realtime, then 2-Step Settle.'}
         </p>
 
         <div className="mt-3 flex items-center justify-between">

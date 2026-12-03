@@ -15,6 +15,9 @@ import {
   BarChart3,
   Download,
   Trash2,
+  Clock,
+  CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import {
   INITIAL_USER,
@@ -30,7 +33,13 @@ import {
   formatRupees,
   analyzeExpenseForYou,
 } from './engine/ledger.js';
-import { evaluateSettlementGate } from './engine/analytics.js';
+import {
+  SETTLEMENT_REQ_STATUS,
+  canInitiateTwoStepSettlement,
+  canApproveSettlementRequest,
+  canCancelSettlementRequest,
+  buildTwoStepApprovalSummary,
+} from './engine/twoStepSettlement.js';
 import { isSupabaseConfigured, supabase } from './lib/supabaseClient.js';
 import {
   fetchMyProfile,
@@ -47,6 +56,9 @@ import {
   deleteCloudExpense,
   saveCloudMyUpiId,
   saveCloudFriendUpiId,
+  fetchCloudSettlementRequests,
+  createCloudSettlementRequest,
+  respondCloudSettlementRequest,
   isSchemaMissingError,
 } from './lib/cloudAdapter.js';
 import {
@@ -75,6 +87,7 @@ const STORAGE_KEYS = {
   FRIENDS: 'splitfeed_phase1_friends_v1',
   EXPENSES: 'splitfeed_phase1_expenses_v1',
   NOTIFICATIONS: 'splitfeed_phase3_notifications_v1',
+  SETTLEMENT_REQUESTS: 'splitfeed_phase5_settlement_requests_v1',
   MODE: 'splitfeed_data_mode_v2',
 };
 
@@ -127,6 +140,7 @@ export default function App() {
   const [sqlSetupOpen, setSqlSetupOpen] = useState(false);
   const [sqlInitialTab, setSqlInitialTab] = useState('phase2');
   const [needsPhase3Migration, setNeedsPhase3Migration] = useState(false);
+  const [needsPhase5Migration, setNeedsPhase5Migration] = useState(false);
   const [realtimeConnected, setRealtimeConnected] = useState(false);
 
   // Local Mode State
@@ -142,11 +156,15 @@ export default function App() {
   const [localNotifications, setLocalNotifications] = useState(() =>
     loadFromStorage(STORAGE_KEYS.NOTIFICATIONS, createDemoNotifications)
   );
+  const [localSettlementRequests, setLocalSettlementRequests] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.SETTLEMENT_REQUESTS, () => [])
+  );
 
   // Cloud Mode State
   const [cloudFriends, setCloudFriends] = useState([]);
   const [cloudExpenses, setCloudExpenses] = useState([]);
   const [cloudNotifications, setCloudNotifications] = useState([]);
+  const [cloudSettlementRequests, setCloudSettlementRequests] = useState([]);
 
   // Phase 3 Pulse & Notification Center State
   const [pulsingExpenseIds, setPulsingExpenseIds] = useState([]);
@@ -283,6 +301,17 @@ export default function App() {
     }
   }, [localNotifications]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.SETTLEMENT_REQUESTS,
+        JSON.stringify(localSettlementRequests)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [localSettlementRequests]);
+
   const showToast = useCallback((header, message) => {
     setToast({ id: Date.now(), header, message });
   }, []);
@@ -314,6 +343,7 @@ export default function App() {
         setCloudFriends([]);
         setCloudExpenses([]);
         setCloudNotifications([]);
+        setCloudSettlementRequests([]);
         setRealtimeConnected(false);
       }
     });
@@ -345,10 +375,16 @@ export default function App() {
             fetchCloudLedger(activeSession.user.id),
             fetchCloudNotifications(activeSession.user.id),
           ]);
+          const reqResult = await fetchCloudSettlementRequests(
+            activeSession.user.id,
+            ledger.friends
+          );
           setCloudFriends(ledger.friends);
           setCloudExpenses(ledger.expenses);
           setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
           setCloudNotifications(notifs);
+          setCloudSettlementRequests(reqResult.requests);
+          setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
         }
         setSqlSetupOpen(false);
       } catch (err) {
@@ -385,9 +421,15 @@ export default function App() {
       onLedgerChange: async (evt) => {
         try {
           const ledger = await fetchCloudLedger(session.user.id);
+          const reqResult = await fetchCloudSettlementRequests(
+            session.user.id,
+            ledger.friends
+          );
           setCloudFriends(ledger.friends);
           setCloudExpenses(ledger.expenses);
           setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
+          setCloudSettlementRequests(reqResult.requests);
+          setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
 
           const targetExp = ledger.expenses.find((e) => e.id === evt.expenseId);
           const affectedFriendIds = targetExp
@@ -399,7 +441,12 @@ export default function App() {
 
           triggerPulse(evt.expenseId, affectedFriendIds);
 
-          if (evt.isRemote && evt.table === 'expenses') {
+          if (evt.isRemote && evt.table === 'settlement_requests') {
+            showToast(
+              '⏳ 2-STEP SETTLEMENT UPDATE',
+              'A friend updated a settlement approval request.'
+            );
+          } else if (evt.isRemote && evt.table === 'expenses') {
             showToast(
               '⚡ LIVE REALTIME SYNC',
               targetExp
@@ -450,6 +497,16 @@ export default function App() {
   const friends = isCloudActive ? cloudFriends : localFriends;
   const expenses = isCloudActive ? cloudExpenses : localExpenses;
   const notifications = isCloudActive ? cloudNotifications : localNotifications;
+  const settlementRequests = isCloudActive
+    ? cloudSettlementRequests
+    : localSettlementRequests;
+  const pendingSettlementRequests = useMemo(
+    () =>
+      (settlementRequests || []).filter(
+        (r) => r.status === SETTLEMENT_REQ_STATUS.PENDING_COUNTERPARTY
+      ),
+    [settlementRequests]
+  );
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.isRead).length,
     [notifications]
@@ -710,117 +767,239 @@ export default function App() {
     }
   };
 
+  // Step 1 of Two-Step Mutual Approval Settlement (does NOT modify balance until Step 2 approves)
   const handleConfirmSettle = async ({
     friend,
     netPaise,
     settlePaise,
     method,
-    upiId = '',
-    paymentStatus = 'PENDING',
-    providerVerified = false,
-    allowDemoPayment = false,
-    cashConfirmed = false,
     txRef = '',
     upiRef = '',
   }) => {
-    if (!friend || settlePaise <= 0) return;
-    const gate = evaluateSettlementGate({
-      method,
+    const check = canInitiateTwoStepSettlement({
+      friend,
       netPaise,
       settlePaise,
-      upiId,
-      paymentStatus,
-      providerVerified,
-      allowDemoPayment,
-      cashConfirmed,
+      method,
+      isCloudActive,
     });
-    if (!gate.allowed) {
-      showToast('🔒 SETTLEMENT BLOCKED', gate.reason);
+    if (!check.allowed) {
+      showToast('🔒 CANNOT INITIATE SETTLEMENT', check.reason);
       return;
     }
+
+    const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
+    const payerIsYou = netPaise < 0;
+
+    if (isCloudActive && session?.user?.id) {
+      try {
+        setCloudSyncing(true);
+        await createCloudSettlementRequest({
+          friendId: friend.id,
+          amountPaise: settlePaise,
+          method,
+          payerIsYou,
+          txRef: txRef || null,
+          utr: upiRef || null,
+          note: `${methodLabel} 2-step settlement request`,
+        });
+        const reqResult = await fetchCloudSettlementRequests(session.user.id, friends);
+        setCloudSettlementRequests(reqResult.requests);
+        setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
+        setSettleTarget(null);
+        triggerPulse(null, [friend.id]);
+        showToast(
+          `⏳ STEP 1 SENT TO ${friend.name.toUpperCase()}`,
+          `Requested ${formatRupees(settlePaise)} (${methodLabel}). Balance settles once ${friend.name} approves Step 2.`
+        );
+      } catch (err) {
+        if (isSchemaMissingError(err)) {
+          setSqlInitialTab('phase5');
+          setSqlSetupOpen(true);
+        } else {
+          showToast('⚠️ REQUEST FAILED', err.message || 'Could not initiate 2-step settlement.');
+        }
+      } finally {
+        setCloudSyncing(false);
+      }
+      return;
+    }
+
+    const reqEntry = {
+      id: `req-${Date.now()}`,
+      friendId: friend.id,
+      initiatorActor: 'you',
+      awaitingActor: friend.id,
+      payerActor: payerIsYou ? 'you' : friend.id,
+      recipientActor: payerIsYou ? friend.id : 'you',
+      amountPaise: settlePaise,
+      method,
+      txRef,
+      utr: upiRef,
+      status: SETTLEMENT_REQ_STATUS.PENDING_COUNTERPARTY,
+      createdAt: Date.now(),
+    };
+
+    setLocalSettlementRequests((prev) => [reqEntry, ...prev]);
+    setLocalNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        actorName: user.name,
+        expenseId: null,
+        action: 'settled',
+        title: '⏳ Step 1 Settlement Requested',
+        message: `Sent ${formatRupees(settlePaise)} (${methodLabel}) request to ${friend.name}. Awaiting Step 2 approval.`,
+        amountPaise: settlePaise,
+        isRead: false,
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]);
+    setSettleTarget(null);
+    triggerPulse(null, [friend.id]);
+    showToast(
+      `⏳ STEP 1 SUBMITTED`,
+      `Awaiting ${friend.name}'s Step 2 approval for ${formatRupees(settlePaise)}.`
+    );
+  };
+
+  // Step 2 of Two-Step Mutual Approval Settlement (Counterparty approves/declines or Initiator cancels)
+  const handleRespondSettlementRequest = async (requestId, decision) => {
+    const req = settlementRequests.find((r) => r.id === requestId);
+    if (!req) return;
+    const friend = friendsMap[req.friendId] || { id: req.friendId, name: 'Friend' };
+
+    if (isCloudActive && session?.user?.id) {
+      if (decision === 'simulate_approve') return; // Never allowed in real Cloud Mode
+      try {
+        setCloudSyncing(true);
+        const res = await respondCloudSettlementRequest(requestId, decision);
+        const [ledger, reqResult] = await Promise.all([
+          fetchCloudLedger(session.user.id),
+          fetchCloudSettlementRequests(session.user.id, friends),
+        ]);
+        setCloudFriends(ledger.friends);
+        setCloudExpenses(ledger.expenses);
+        setCloudSettlementRequests(reqResult.requests);
+
+        if (decision === 'approve') {
+          triggerPulse(res?.expense_id, [friend.id]);
+          showToast(
+            '✅ 2-STEP SETTLEMENT APPROVED',
+            `Both parties approved ${formatRupees(req.amountPaise)} with ${friend.name}. Balance updated!`
+          );
+        } else if (decision === 'reject') {
+          showToast('❌ REQUEST DECLINED', `Declined ${friend.name}'s settlement request.`);
+        } else {
+          showToast('🚫 REQUEST CANCELLED', `Cancelled settlement request with ${friend.name}.`);
+        }
+      } catch (err) {
+        showToast('⚠️ ACTION FAILED', err.message || 'Could not update settlement request.');
+      } finally {
+        setCloudSyncing(false);
+      }
+      return;
+    }
+
+    // Local Offline Demo Mode
+    const isDemoSimApprove = decision === 'simulate_approve';
+    const effectiveDecision = isDemoSimApprove ? 'approve' : decision;
+
+    if (effectiveDecision === 'cancel' && !canCancelSettlementRequest(req, 'you')) {
+      return;
+    }
+    if (effectiveDecision === 'approve' && !isDemoSimApprove && !canApproveSettlementRequest(req, 'you')) {
+      showToast('🔒 DUAL APPROVAL REQUIRED', 'Only the other party can approve Step 2.');
+      return;
+    }
+
+    if (effectiveDecision === 'cancel' || effectiveDecision === 'reject') {
+      const nextStatus =
+        effectiveDecision === 'cancel'
+          ? SETTLEMENT_REQ_STATUS.CANCELLED
+          : SETTLEMENT_REQ_STATUS.REJECTED;
+      setLocalSettlementRequests((prev) =>
+        prev.map((item) => (item.id === req.id ? { ...item, status: nextStatus } : item))
+      );
+      showToast(
+        effectiveDecision === 'cancel' ? '🚫 REQUEST CANCELLED' : '❌ REQUEST DECLINED',
+        `Settlement request of ${formatRupees(req.amountPaise)} with ${friend.name} was ${
+          effectiveDecision === 'cancel' ? 'cancelled' : 'declined'
+        }.`
+      );
+      return;
+    }
+
     const now = new Date();
     const formattedTime = now.toLocaleTimeString('en-US', {
       hour: '2-digit',
       minute: '2-digit',
       hour12: true,
     });
-    const isDemoSettlement = method === 'upi' && paymentStatus === 'DEMO_PAYMENT';
-    const methodLabel =
-      method === 'cash' ? 'Cash' : isDemoSettlement ? 'DEMO_PAYMENT' : 'UPI';
-    const refParts = [txRef ? `Ref ${txRef}` : '', upiRef ? `UTR ${upiRef}` : '']
-      .filter(Boolean)
-      .join(' • ');
-    const refTag = refParts ? ` • ${refParts}` : '';
-    const isFull = settlePaise >= Math.abs(netPaise);
+    const methodLabel = req.method === 'upi' ? 'UPI' : 'Cash';
+    const payerName = req.payerActor === 'you' ? 'You' : friend.name;
+    const recipientName = req.recipientActor === 'you' ? 'You' : friend.name;
+    const initiatorName = req.initiatorActor === 'you' ? user.name : friend.name;
+    const approverName = isDemoSimApprove ? `${friend.name} (Demo)` : user.name;
 
     const settlement = {
       id: `settle-${Date.now()}`,
-      title:
-        netPaise > 0
-          ? `${friend.name} Settled (${methodLabel})`
-          : `Paid ${friend.name} (${methodLabel})`,
+      title: `${payerName} → ${recipientName} (${methodLabel} • 2-Step)`,
       category: 'SETTLED',
       type: 'settlement',
       date: getLocalTodayISO(),
       time: formattedTime,
       createdAt: Date.now(),
-      paidBy: netPaise > 0 ? friend.id : 'you',
-      recipientId: netPaise > 0 ? 'you' : friend.id,
-      totalPaise: settlePaise,
+      paidBy: req.payerActor,
+      recipientId: req.recipientActor,
+      totalPaise: req.amountPaise,
       splitMode: 'exact',
       splits: [],
       auditLogs: [
         {
           id: `aud-${Date.now()}`,
           action: 'settled',
-          actorName: user.name,
-          summaryText: `Verified ${methodLabel} settlement by ${user.name} (${formatRupees(settlePaise)}${refTag}) at ${formattedTime}`,
-          newTotalPaise: settlePaise,
+          actorName: approverName,
+          summaryText: buildTwoStepApprovalSummary({
+            initiatorName,
+            approverName,
+            formattedAmount: formatRupees(req.amountPaise),
+            methodLabel,
+            timeLabel: formattedTime,
+            utr: req.utr,
+          }),
+          newTotalPaise: req.amountPaise,
           createdAt: Date.now(),
         },
       ],
     };
 
-    if (isCloudActive && session?.user?.id) {
-      try {
-        setCloudSyncing(true);
-        const rpcRes = await saveCloudExpense(settlement);
-        const ledger = await fetchCloudLedger(session.user.id);
-        setCloudFriends(ledger.friends);
-        setCloudExpenses(ledger.expenses);
-        triggerPulse(rpcRes?.expense_id || settlement.id, [friend.id]);
-      } catch (err) {
-        showToast('⚠️ SETTLEMENT FAILED', err.message || 'Could not record settlement.');
-        setCloudSyncing(false);
-        return;
-      } finally {
-        setCloudSyncing(false);
-      }
-    } else {
-      setLocalExpenses((prev) => [settlement, ...prev]);
-      setLocalNotifications((prev) => [
-        {
-          id: `notif-${Date.now()}`,
-          actorName: user.name,
-          expenseId: settlement.id,
-          action: 'settled',
-          title: '🤝 Settlement Recorded',
-          message: `${methodLabel} settlement of ${formatRupees(settlePaise)} with ${friend.name}.`,
-          amountPaise: settlePaise,
-          isRead: false,
-          createdAt: Date.now(),
-        },
-        ...prev,
-      ]);
-      triggerPulse(settlement.id, [friend.id]);
-    }
-
-    setSettleTarget(null);
+    setLocalSettlementRequests((prev) =>
+      prev.map((item) =>
+        item.id === req.id
+          ? { ...item, status: SETTLEMENT_REQ_STATUS.APPROVED, expenseId: settlement.id }
+          : item
+      )
+    );
+    setLocalExpenses((prev) => [settlement, ...prev]);
+    setLocalNotifications((prev) => [
+      {
+        id: `notif-${Date.now()}`,
+        actorName: approverName,
+        expenseId: settlement.id,
+        action: 'settled',
+        title: '✅ 2-Step Settlement Approved',
+        message: `Both parties approved ${formatRupees(req.amountPaise)} (${methodLabel}) with ${friend.name}.`,
+        amountPaise: req.amountPaise,
+        isRead: false,
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]);
+    triggerPulse(settlement.id, [friend.id]);
     showToast(
-      `📲 ${friend.name.toUpperCase()}'S PHONE`,
-      isFull
-        ? `🤝 ${methodLabel} settlement of ${formatRupees(settlePaise)} recorded. Balance is ₹0!`
-        : `🤝 Partial ${methodLabel} settlement of ${formatRupees(settlePaise)} recorded.`
+      '✅ 2-STEP SETTLEMENT APPROVED',
+      `Both parties approved ${formatRupees(req.amountPaise)} with ${friend.name}.`
     );
   };
 
@@ -897,10 +1076,11 @@ export default function App() {
     setLocalFriends(createDemoFriends());
     setLocalExpenses(createDemoExpenses());
     setLocalNotifications(createDemoNotifications());
+    setLocalSettlementRequests([]);
     setFilterType('ALL');
     setSearchQuery('');
     setDrawerFriendId(null);
-    showToast('🔄 DEMO DATA RESET', 'Restored fresh Phase 3 local demo ledger & audit logs.');
+    showToast('🔄 DEMO DATA RESET', 'Restored fresh local demo ledger & audit logs.');
   };
 
   const handleMarkOneRead = async (notifId) => {
@@ -945,10 +1125,13 @@ export default function App() {
         fetchCloudLedger(session.user.id),
         fetchCloudNotifications(session.user.id),
       ]);
+      const reqResult = await fetchCloudSettlementRequests(session.user.id, ledger.friends);
       setCloudFriends(ledger.friends);
       setCloudExpenses(ledger.expenses);
       setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
       setCloudNotifications(notifs);
+      setCloudSettlementRequests(reqResult.requests);
+      setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
       if (claimedCount > 0) {
         showToast(
           '🔗 SHADOW PROFILES CLAIMED',
@@ -1260,14 +1443,18 @@ export default function App() {
             </div>
           </header>
 
-          {/* Optional Phase 3 SQL Upgrade Bar */}
-          {isCloudActive && needsPhase3Migration && (
+          {/* Optional Phase 3 / 2-Step SQL Upgrade Bar */}
+          {isCloudActive && (needsPhase3Migration || needsPhase5Migration) && (
             <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.03] px-4 py-1.5 text-[11px] text-zinc-300">
-              <span>Run Phase 3 SQL</span>
+              <span>
+                {needsPhase5Migration
+                  ? 'Run 2-Step Settle SQL in Supabase to enable mutual settlement approvals'
+                  : 'Run Phase 3 SQL'}
+              </span>
               <button
                 type="button"
                 onClick={() => {
-                  setSqlInitialTab('phase3');
+                  setSqlInitialTab(needsPhase5Migration ? 'phase5' : 'phase3');
                   setSqlSetupOpen(true);
                 }}
                 className="font-mono-num text-[10px] font-bold text-white underline"
@@ -1344,6 +1531,105 @@ export default function App() {
                     </p>
                   </button>
                 </section>
+
+                {/* Pending 2-Step Settlement Approvals Banner */}
+                {pendingSettlementRequests.length > 0 && (
+                  <section
+                    aria-label="Pending Settlement Approvals"
+                    className="space-y-2 px-3 pt-3 sm:px-4"
+                  >
+                    {pendingSettlementRequests.map((req) => {
+                      const f = friendsMap[req.friendId] || {
+                        id: req.friendId,
+                        name: 'Friend',
+                      };
+                      const youApprove = canApproveSettlementRequest(req, 'you');
+                      const methodLabel = req.method === 'upi' ? 'UPI' : 'Cash';
+                      const payerLabel = req.payerActor === 'you' ? 'You' : f.name;
+                      const receiverLabel = req.recipientActor === 'you' ? 'You' : f.name;
+
+                      return (
+                        <div
+                          key={req.id}
+                          className="rounded-2xl border border-[#FACC15]/30 bg-[#FACC15]/[0.07] p-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-mono-num text-[10px] font-bold uppercase text-[#FACC15]">
+                              <Clock className="h-3.5 w-3.5" />
+                              <span>
+                                {youApprove
+                                  ? `Step 2 Approval Needed • ${f.name}`
+                                  : `Step 1 Sent • Waiting for ${f.name}`}
+                              </span>
+                            </span>
+                            <span className="font-mono-num text-xs font-bold text-white">
+                              {formatRupees(req.amountPaise)}
+                            </span>
+                          </div>
+
+                          <p className="mt-1 text-[11px] text-zinc-300">
+                            {payerLabel} → {receiverLabel} ({methodLabel})
+                            {req.utr ? ` • UTR ${req.utr}` : ''}
+                          </p>
+
+                          <div className="mt-2 flex flex-wrap gap-1.5">
+                            {youApprove ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRespondSettlementRequest(req.id, 'approve')
+                                  }
+                                  className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#0A0A0C] hover:opacity-90"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  <span>Approve &amp; Settle</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRespondSettlementRequest(req.id, 'reject')
+                                  }
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-1.5 font-mono-num text-[11px] font-bold text-[#EF4444] hover:bg-[#EF4444]/20"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  <span>Decline</span>
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                {!isCloudActive && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleRespondSettlementRequest(
+                                        req.id,
+                                        'simulate_approve'
+                                      )
+                                    }
+                                    className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-[#A3E635] px-3 py-1.5 font-mono-num text-[10.5px] font-bold text-[#0A0A0C] hover:opacity-90"
+                                  >
+                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    <span>Simulate {f.name} Approval (Demo)</span>
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleRespondSettlementRequest(req.id, 'cancel')
+                                  }
+                                  className="inline-flex items-center justify-center gap-1 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 font-mono-num text-[10.5px] font-semibold text-zinc-200 hover:bg-white/[0.12]"
+                                >
+                                  <span>Cancel</span>
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </section>
+                )}
 
                 {/* Responsive Filter Pills + Search (stacks cleanly on narrow phones, single row on sm+) */}
                 <section className="flex flex-col gap-2 px-3 pt-2.5 sm:flex-row sm:items-center sm:px-4">
@@ -1654,10 +1940,13 @@ export default function App() {
         friend={activeDrawerFriend}
         stats={activeDrawerFriend ? ledgerSummary.byFriend[activeDrawerFriend.id] : null}
         sharedExpenses={activeDrawerExpenses}
+        pendingRequests={pendingSettlementRequests}
+        isCloudActive={isCloudActive}
         user={user}
         friendsMap={friendsMap}
         onClose={() => setDrawerFriendId(null)}
         onSettleUp={handleSettleUp}
+        onRespondSettlementRequest={handleRespondSettlementRequest}
         onRemoveFriend={handleRemoveFriend}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
