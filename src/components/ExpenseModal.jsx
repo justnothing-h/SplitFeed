@@ -11,6 +11,7 @@ import {
   validateExactSplits,
   findPotentialDuplicate,
 } from '../engine/ledger.js';
+import { validateNotFutureDateISO } from '../engine/immutableLedger.js';
 
 export function ExpenseModal({
   isOpen,
@@ -215,7 +216,13 @@ export function ExpenseModal({
 
   if (!isOpen) return null;
 
-  const canSubmit = title.trim().length > 0 && totalPaise > 0 && splitEvaluation.isValid;
+  const todayISO = getLocalTodayISO();
+  const dateCheck = validateNotFutureDateISO(date, todayISO);
+  const canSubmit =
+    title.trim().length > 0 &&
+    totalPaise > 0 &&
+    splitEvaluation.isValid &&
+    dateCheck.valid;
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -341,12 +348,19 @@ export function ExpenseModal({
               <input
                 type="date"
                 value={date}
+                max={todayISO}
                 onChange={(e) => setDate(e.target.value)}
                 className="w-full rounded-lg border border-[#232736] bg-[#12141D] px-2.5 py-2 font-mono-num text-xs text-white focus:border-[#00F0FF] focus:outline-none"
                 required
               />
             </div>
           </div>
+
+          {!dateCheck.valid && (
+            <p className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#EF4444]">
+              {dateCheck.reason}
+            </p>
+          )}
 
           {/* Category Sticker Selector */}
           <div>

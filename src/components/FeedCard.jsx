@@ -276,32 +276,36 @@ export function FeedCard({
               <span>{isSolo ? expense.time || 'Personal' : `Locked · ${integrityDigest}`}</span>
             </span>
 
-            {mutationPerms.canEdit && mutationPerms.canDelete && (
+            {(mutationPerms.canEdit || mutationPerms.canDelete) && (
               <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onEdit(expense);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
-                  aria-label={`Edit ${expense.title}`}
-                >
-                  <Pencil className="h-3 w-3" />
-                  <span>Edit</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(expense.id);
-                  }}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-300 hover:bg-white/10"
-                  aria-label={`Delete ${expense.title}`}
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Delete</span>
-                </button>
+                {mutationPerms.canEdit && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onEdit(expense);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                    aria-label={`Edit ${expense.title}`}
+                  >
+                    <Pencil className="h-3 w-3" />
+                    <span>Edit</span>
+                  </button>
+                )}
+                {mutationPerms.canDelete && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDelete(expense.id);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white"
+                    aria-label={`Delete ${expense.title}`}
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    <span>Delete</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

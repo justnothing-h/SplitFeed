@@ -3,6 +3,7 @@ import { computeLedgerSummary } from './ledger.js';
 import {
   ENTRY_VERIFICATION,
   getFirstName,
+  validateNotFutureDateISO,
   computeEntryIntegrityHash,
   canVerifyEntry,
   canCancelPendingEntry,
@@ -58,7 +59,22 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
     expect(afterVerify.myTrueSpendPaise).toBe(25000);
   });
 
-  it('blocks editing and deleting verified shared entries while allowing solo edits', () => {
+  it('rejects future dates and accepts today or past dates', () => {
+    expect(validateNotFutureDateISO('2026-12-04', '2026-12-03')).toMatchObject({
+      valid: false,
+      isFuture: true,
+    });
+    expect(validateNotFutureDateISO('2026-12-03', '2026-12-03')).toMatchObject({
+      valid: true,
+      isFuture: false,
+    });
+    expect(validateNotFutureDateISO('2026-11-28', '2026-12-03')).toMatchObject({
+      valid: true,
+      isFuture: false,
+    });
+  });
+
+  it('allows payer/owner to delete mistaken solo or split entries while locking edits & settlements', () => {
     const solo = {
       id: 'solo-1',
       title: 'Coffee',
@@ -67,16 +83,33 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
       totalPaise: 12000,
       splits: [{ memberId: 'you', amountPaise: 12000 }],
     };
-    const sharedLocked = {
+    const mySplitLocked = {
       id: 'split-1',
       title: 'Cab',
       type: 'split',
       paidBy: 'you',
+      createdBy: 'you',
       totalPaise: 40000,
       splits: [
         { memberId: 'you', amountPaise: 20000 },
         { memberId: 'f1', amountPaise: 20000 },
       ],
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      isLocked: true,
+    };
+    const friendSplitLocked = {
+      ...mySplitLocked,
+      id: 'split-2',
+      paidBy: 'f1',
+      createdBy: 'f1',
+    };
+    const settlementLocked = {
+      id: 'settle-1',
+      title: 'Settlement',
+      type: 'settlement',
+      paidBy: 'you',
+      recipientId: 'f1',
+      totalPaise: 20000,
       verificationStatus: ENTRY_VERIFICATION.VERIFIED,
       isLocked: true,
     };
@@ -86,8 +119,11 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
       canDelete: true,
       reason: '',
     });
-    expect(getEntryMutationPermissions(sharedLocked).canEdit).toBe(false);
-    expect(getEntryMutationPermissions(sharedLocked).canDelete).toBe(false);
+    expect(getEntryMutationPermissions(mySplitLocked, 'you').canEdit).toBe(false);
+    expect(getEntryMutationPermissions(mySplitLocked, 'you').canDelete).toBe(true);
+    expect(getEntryMutationPermissions(friendSplitLocked, 'you').canDelete).toBe(false);
+    expect(getEntryMutationPermissions(settlementLocked, 'you').canEdit).toBe(false);
+    expect(getEntryMutationPermissions(settlementLocked, 'you').canDelete).toBe(false);
   });
 
   it('computes tamper-evident canonical integrity digests that catch any modification', () => {

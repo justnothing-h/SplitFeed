@@ -25,6 +25,7 @@ import {
 } from './engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
+  validateNotFutureDateISO,
   computeEntryIntegrityHash,
   canVerifyEntry,
   canCancelPendingEntry,
@@ -559,6 +560,12 @@ export default function App() {
 
   // Handlers
   const handleSaveExpense = async (savedExpense) => {
+    const dateCheck = validateNotFutureDateISO(savedExpense.date, getLocalTodayISO());
+    if (!dateCheck.valid) {
+      showToast('Invalid Date', dateCheck.reason);
+      return;
+    }
+
     const existing = expenses.find((e) => e.id === savedExpense.id);
     const isEdit = Boolean(existing);
     if (isEdit) {

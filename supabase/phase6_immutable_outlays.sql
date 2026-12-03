@@ -30,13 +30,16 @@ alter table public.expenses
   add column if not exists integrity_hash text,
   add column if not exists is_locked boolean not null default false;
 
--- 3. Postgres Trigger: forbid UPDATE or DELETE once an entry is locked (`is_locked = true`)
+-- 3. Postgres Trigger: forbid UPDATE or unauthorized DELETE once locked (`is_locked = true`)
 create or replace function public.prevent_locked_expense_mutation()
 returns trigger
 language plpgsql
 as $$
 begin
   if old.is_locked = true then
+    if tg_op = 'DELETE' and current_setting('outlays.allow_owner_delete', true) = '1' then
+      return old;
+    end if;
     raise exception 'Outlays invariant violation: verified entry % is immutable and cannot be altered or deleted.', old.id;
   end if;
   return case when tg_op = 'DELETE' then old else new end;
@@ -48,7 +51,7 @@ create trigger trg_expenses_immutable_lock
   before update or delete on public.expenses
   for each row execute procedure public.prevent_locked_expense_mutation();
 
--- 4. Guard delete_expense_with_audit: reject deleting shared/verified entries
+-- 4. Allow payer or creator (owner) to delete mistaken solo or split entries (with audit trail); block deleting settlements
 create or replace function public.delete_expense_with_audit(p_expense_id uuid)
 returns jsonb
 language plpgsql
@@ -58,6 +61,9 @@ as $$
 declare
   v_uid uuid := auth.uid();
   v_exp public.expenses%rowtype;
+  v_actor_name text;
+  v_target_uid uuid;
+  v_affected_uids uuid[];
 begin
   if v_uid is null then
     raise exception 'Authentication required';
@@ -72,16 +78,60 @@ begin
     raise exception 'Entry not found';
   end if;
 
-  if v_exp.is_locked = true or (v_exp.expense_type <> 'solo' and v_exp.verification_status = 'verified') then
-    raise exception 'Verified shared entries are immutable and cannot be deleted.';
+  if v_exp.expense_type = 'settlement' then
+    raise exception 'Settlement entries are permanent and cannot be deleted.';
   end if;
 
-  if v_exp.created_by <> v_uid then
-    raise exception 'Only the creator can delete an unverified draft or solo entry.';
+  if not (
+    v_exp.created_by = v_uid
+    or (v_exp.paid_by_user_id is not null and v_exp.paid_by_user_id = v_uid)
+  ) then
+    raise exception 'Only the payer or creator can delete a mistaken expense or split.';
   end if;
 
+  select coalesce(p.display_name, 'Friend') into v_actor_name
+  from public.profiles p where p.id = v_uid;
+
+  select coalesce(array_agg(distinct u_id), '{}')
+  into v_affected_uids
+  from (
+    select s.user_id as u_id from public.expense_splits s where s.expense_id = v_exp.id and s.user_id is not null
+    union
+    select v_exp.paid_by_user_id as u_id
+    union
+    select v_exp.created_by as u_id
+  ) p
+  where u_id is not null and u_id <> v_uid;
+
+  perform set_config('outlays.allow_owner_delete', '1', true);
   delete from public.expense_splits where expense_id = v_exp.id;
   delete from public.expenses where id = v_exp.id;
+
+  if v_exp.expense_type <> 'solo' then
+    insert into public.expense_audit_logs (
+      expense_id, expense_snapshot_id, actor_user_id, actor_name,
+      action, summary_text, old_total_paise, new_total_paise
+    ) values (
+      null, v_exp.id, v_uid, v_actor_name,
+      'deleted',
+      'Deleted by ' || v_actor_name || ' (' || public.format_paise_inr(v_exp.total_paise) || ')',
+      v_exp.total_paise, 0
+    );
+
+    foreach v_target_uid in array v_affected_uids
+    loop
+      insert into public.expense_notifications (
+        recipient_user_id, actor_user_id, actor_name,
+        expense_id, action, title, message, amount_paise
+      ) values (
+        v_target_uid, v_uid, v_actor_name,
+        v_exp.id, 'deleted',
+        'Entry Deleted',
+        v_actor_name || ' deleted mistaken split "' || v_exp.title || '" (' || public.format_paise_inr(v_exp.total_paise) || ').',
+        v_exp.total_paise
+      );
+    end loop;
+  end if;
 
   return jsonb_build_object('deleted', true, 'id', v_exp.id);
 end;
@@ -282,6 +332,10 @@ begin
 
   if p_expense_type not in ('solo', 'split', 'settlement') then
     raise exception 'Invalid expense_type: %', p_expense_type;
+  end if;
+
+  if p_expense_date is null or p_expense_date > (now() at time zone 'Asia/Kolkata')::date then
+    raise exception 'Future dates are not accepted for expenses or splits.';
   end if;
 
   if p_expense_type <> 'settlement' then

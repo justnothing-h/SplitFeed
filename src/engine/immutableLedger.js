@@ -20,6 +20,33 @@ export function getFirstName(fullName, fallback = 'Friend') {
 }
 
 /**
+ * Validate YYYY-MM-DD against today's local date so future-dated entries are rejected.
+ */
+export function validateNotFutureDateISO(dateStr, todayStr) {
+  const cleaned = String(dateStr || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleaned)) {
+    return { valid: false, isFuture: false, reason: 'Enter a valid date.' };
+  }
+  const [y, m, d] = cleaned.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== m - 1 ||
+    dt.getDate() !== d
+  ) {
+    return { valid: false, isFuture: false, reason: 'Enter a valid calendar date.' };
+  }
+  if (todayStr && cleaned > todayStr) {
+    return {
+      valid: false,
+      isFuture: true,
+      reason: 'Future dates are not accepted for expenses or splits.',
+    };
+  }
+  return { valid: true, isFuture: false, reason: '' };
+}
+
+/**
  * Deterministic canonical FNV-1a 64-bit integrity fingerprint for an entry.
  * Any post-verification tampering of title, totalPaise, payer, recipient, or splits alters the digest.
  */
@@ -99,28 +126,33 @@ export function canCancelPendingEntry(expense, actorId = 'you') {
 }
 
 /**
- * Structural alteration guard:
+ * Structural alteration & deletion guard:
  * - Solo personal entries: owner may edit or delete.
- * - Shared entries & settlements: NEVER editable in place; once verified they cannot be altered or deleted.
+ * - Shared split entries: NEVER editable in place (no silent tampering),
+ *   but the payer or creator ('you') may delete a mistakenly created split.
+ * - Settlements: mutually verified & permanently immutable (no edit, no delete).
  */
-export function getEntryMutationPermissions(expense) {
+export function getEntryMutationPermissions(expense, actorId = 'you') {
   if (!expense) {
     return { canEdit: false, canDelete: false, reason: 'Missing entry.' };
   }
   if (expense.type === 'solo') {
     return { canEdit: true, canDelete: true, reason: '' };
   }
-  const status = getEntryVerificationStatus(expense);
-  if (status === ENTRY_VERIFICATION.VERIFIED || expense.isLocked) {
+  if (expense.type === 'split') {
+    const isPayerOrOwner =
+      expense.paidBy === actorId || expense.createdBy === actorId;
     return {
       canEdit: false,
-      canDelete: false,
-      reason: 'Mutually verified entry is immutable and cannot be edited or deleted.',
+      canDelete: isPayerOrOwner,
+      reason: isPayerOrOwner
+        ? 'Shared splits cannot be edited in place, but payer/owner can delete.'
+        : 'Only the payer or creator can delete a split entry.',
     };
   }
   return {
     canEdit: false,
     canDelete: false,
-    reason: 'Pending entry cannot be edited. Cancel or decline instead.',
+    reason: 'Mutually verified settlement is immutable and cannot be edited or deleted.',
   };
 }
