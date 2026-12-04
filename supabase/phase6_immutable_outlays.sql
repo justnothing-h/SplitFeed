@@ -34,12 +34,13 @@ alter table public.expenses
   add column if not exists is_locked boolean not null default false;
 
 -- 3. Postgres Trigger: forbid UPDATE or unauthorized DELETE once locked (`is_locked = true`)
+-- Uses to_jsonb(old) so cached PL/pgSQL trigger plans never throw "record old has no field is_locked"
 create or replace function public.prevent_locked_expense_mutation()
 returns trigger
 language plpgsql
 as $$
 begin
-  if old.is_locked = true then
+  if coalesce((to_jsonb(old) ->> 'is_locked')::boolean, false) = true then
     if tg_op = 'DELETE' and current_setting('outlays.allow_owner_delete', true) = '1' then
       return old;
     end if;
@@ -53,6 +54,23 @@ drop trigger if exists trg_expenses_immutable_lock on public.expenses;
 create trigger trg_expenses_immutable_lock
   before update or delete on public.expenses
   for each row execute procedure public.prevent_locked_expense_mutation();
+
+-- Allow FK ON DELETE SET NULL on expense_audit_logs.expense_id ONLY during audited owner delete
+create or replace function public.prevent_audit_mutation()
+returns trigger
+language plpgsql
+as $$
+begin
+  if tg_op = 'UPDATE'
+     and current_setting('outlays.allow_owner_delete', true) = '1'
+     and new.expense_id is null
+     and new.summary_text = old.summary_text
+     and new.action = old.action then
+    return new;
+  end if;
+  raise exception 'expense_audit_logs is strictly immutable (append-only)';
+end;
+$$;
 
 -- 4. Allow payer or creator (owner) to delete mistaken solo or split entries (with audit trail); block deleting settlements
 create or replace function public.delete_expense_with_audit(p_expense_id uuid)
