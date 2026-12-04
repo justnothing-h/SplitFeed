@@ -13,6 +13,9 @@
 
 begin;
 
+-- Ensure any prior lock trigger is dropped before cleanup & column upgrade
+drop trigger if exists trg_expenses_immutable_lock on public.expenses;
+
 -- 1. Clear temporary test ledger rows safely (keep profiles & linked friends)
 alter table public.expense_audit_logs disable trigger trg_audit_immutable_update;
 delete from public.expense_notifications;
