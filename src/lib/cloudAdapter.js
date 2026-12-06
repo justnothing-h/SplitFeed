@@ -256,20 +256,44 @@ export async function fetchCloudLedger(currentUserId) {
     .order('expense_date', { ascending: false })
     .order('created_at', { ascending: false });
 
-  const [friendsRes, expensesRes] = await Promise.all([
+  let [friendsRes, expensesRes] = await Promise.all([
     friendsPromise,
     expensesWithAuditPromise,
   ]);
 
   if (friendsRes.error) throw friendsRes.error;
 
+  if (
+    expensesRes.error &&
+    (expensesRes.error.code === 'PGRST201' ||
+      String(expensesRes.error.message || '').toLowerCase().includes('more than one relationship'))
+  ) {
+    expensesRes = await supabase
+      .from('expenses')
+      .select('*, expense_splits!expense_splits_expense_id_fkey(*), expense_audit_logs(*)')
+      .order('expense_date', { ascending: false })
+      .order('created_at', { ascending: false });
+  }
+
   // Graceful fallback if Phase 2 tables exist but Phase 3 migration hasn't run yet
   if (expensesRes.error && isSchemaMissingError(expensesRes.error)) {
-    const fallbackRes = await supabase
+    let fallbackRes = await supabase
       .from('expenses')
       .select('*, expense_splits(*)')
       .order('expense_date', { ascending: false })
       .order('created_at', { ascending: false });
+
+    if (
+      fallbackRes.error &&
+      (fallbackRes.error.code === 'PGRST201' ||
+        String(fallbackRes.error.message || '').toLowerCase().includes('more than one relationship'))
+    ) {
+      fallbackRes = await supabase
+        .from('expenses')
+        .select('*, expense_splits!expense_splits_expense_id_fkey(*)')
+        .order('expense_date', { ascending: false })
+        .order('created_at', { ascending: false });
+    }
 
     if (fallbackRes.error) throw fallbackRes.error;
     return {
