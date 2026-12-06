@@ -3,6 +3,8 @@ import { computeLedgerSummary } from './ledger.js';
 import {
   ENTRY_VERIFICATION,
   getFirstName,
+  sortFriendsByBalanceAmount,
+  isExpenseFullySettled,
   validateNotFutureDateISO,
   computeEntryIntegrityHash,
   canVerifyEntry,
@@ -57,6 +59,40 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
     const afterVerify = computeLedgerSummary(friends, [verifiedSplit]);
     expect(afterVerify.byFriend.f1.netPaise).toBe(25000);
     expect(afterVerify.myTrueSpendPaise).toBe(25000);
+  });
+
+  it('sorts stories by balance magnitude descending and detects per-member split completion', () => {
+    const friends = [
+      { id: 'f1', name: 'Ashwani' },
+      { id: 'f2', name: 'Hriday' },
+      { id: 'f3', name: 'Harshit' },
+    ];
+    const sorted = sortFriendsByBalanceAmount(friends, {
+      f1: { netPaise: 0 },
+      f2: { netPaise: -5000 },
+      f3: { netPaise: 12000 },
+    });
+    expect(sorted.map((f) => f.id)).toEqual(['f3', 'f2', 'f1']);
+
+    const partialSamosa = {
+      type: 'split',
+      paidBy: 'you',
+      totalPaise: 10000,
+      splits: [
+        { memberId: 'you', amountPaise: 2000, isSettled: false },
+        { memberId: 'f2', amountPaise: 5000, isSettled: false },
+        { memberId: 'f3', amountPaise: 3000, isSettled: true },
+      ],
+    };
+    expect(isExpenseFullySettled(partialSamosa)).toBe(false);
+
+    const settledSamosa = {
+      ...partialSamosa,
+      splits: partialSamosa.splits.map((s) =>
+        s.memberId === 'f2' ? { ...s, isSettled: true } : s
+      ),
+    };
+    expect(isExpenseFullySettled(settledSamosa)).toBe(true);
   });
 
   it('rejects future dates and accepts today or past dates', () => {

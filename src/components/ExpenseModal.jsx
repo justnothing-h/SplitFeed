@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { X, AlertTriangle, Check, Users, User } from 'lucide-react';
+import { X, Check, ArrowLeft, ArrowRight } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { CATEGORIES, getLocalTodayISO } from '../data/constants.js';
 import {
@@ -9,22 +9,37 @@ import {
   splitEquallyPaise,
   splitByPercentagePaise,
   validateExactSplits,
-  findPotentialDuplicate,
 } from '../engine/ledger.js';
-import { validateNotFutureDateISO } from '../engine/immutableLedger.js';
+import { getFirstName, validateNotFutureDateISO } from '../engine/immutableLedger.js';
 
+/**
+ * Outlays 3-Step Add Expense Modal (60-30-10 Theme):
+ * - Step 1: Amount, Heading & Optional Note (+ non-future Date)
+ * - Step 2: Who Paid & Splitting Friends (4fr circular grid)
+ * - Step 3: Split Category Stickers & Confirm
+ */
 export function ExpenseModal({
   isOpen,
   onClose,
   onSave,
   user,
   friends,
-  existingExpenses,
   editingExpense = null,
   defaultFriendId = null,
+  step: controlledStep,
+  onStepChange,
 }) {
+  const [internalStep, setInternalStep] = useState(1);
+  const step = controlledStep ?? internalStep;
+  const setStep = (next) => {
+    const resolved = typeof next === 'function' ? next(step) : next;
+    setInternalStep(resolved);
+    onStepChange?.(resolved);
+  };
+
   const [amountInput, setAmountInput] = useState('');
   const [title, setTitle] = useState('');
+  const [note, setNote] = useState('');
   const [category, setCategory] = useState('FOOD');
   const [date, setDate] = useState(getLocalTodayISO());
   const [paidBy, setPaidBy] = useState('you');
@@ -33,16 +48,15 @@ export function ExpenseModal({
   const [splitMode, setSplitMode] = useState('equal'); // 'equal' | 'exact' | 'percent'
   const [exactInputs, setExactInputs] = useState({});
   const [percentInputs, setPercentInputs] = useState({});
-  const [duplicateDismissed, setDuplicateDismissed] = useState(false);
 
-  // Initialize state whenever modal opens or editingExpense changes
   useEffect(() => {
     if (!isOpen) return;
-    setDuplicateDismissed(false);
+    setStep(1);
 
     if (editingExpense) {
       setAmountInput(paiseToInputString(editingExpense.totalPaise));
       setTitle(editingExpense.title || '');
+      setNote(editingExpense.note || '');
       setCategory(editingExpense.category || 'FOOD');
       setDate(editingExpense.date || getLocalTodayISO());
       setPaidBy(editingExpense.paidBy || 'you');
@@ -67,6 +81,7 @@ export function ExpenseModal({
     } else {
       setAmountInput('');
       setTitle('');
+      setNote('');
       setCategory('FOOD');
       setDate(getLocalTodayISO());
       setPaidBy('you');
@@ -80,7 +95,6 @@ export function ExpenseModal({
 
   const totalPaise = useMemo(() => rupeesToPaise(amountInput), [amountInput]);
 
-  // Active participants in the split
   const participantIds = useMemo(() => {
     const ids = [];
     if (includeYou) ids.push('you');
@@ -92,12 +106,11 @@ export function ExpenseModal({
 
   const isSolo = taggedFriendIds.length === 0 && paidBy === 'you' && includeYou;
 
-  // Auto-seed percentages evenly when switching to percent mode if empty
   const handleModeChange = (mode) => {
     setSplitMode(mode);
     if (mode === 'percent' && participantIds.length > 0) {
       const n = participantIds.length;
-      const base = Math.floor((10000 / n)) / 100;
+      const base = Math.floor(10000 / n) / 100;
       const seeded = {};
       let running = 0;
       participantIds.forEach((id, idx) => {
@@ -125,9 +138,7 @@ export function ExpenseModal({
 
   const toggleFriend = (friendId) => {
     setTaggedFriendIds((prev) => {
-      const exists = prev.includes(friendId);
-      if (exists) {
-        // Prevent untagging the friend who paid
+      if (prev.includes(friendId)) {
         if (paidBy === friendId) return prev;
         return prev.filter((id) => id !== friendId);
       }
@@ -138,34 +149,29 @@ export function ExpenseModal({
   const handlePayerChange = (newPayerId) => {
     setPaidBy(newPayerId);
     if (newPayerId !== 'you') {
-      // Ensure the paying friend is tagged and 'you' is included so the split makes sense
       setTaggedFriendIds((prev) => (prev.includes(newPayerId) ? prev : [...prev, newPayerId]));
       setIncludeYou(true);
     }
   };
 
-  // Compute live split preview & validation
   const splitEvaluation = useMemo(() => {
     if (totalPaise <= 0 || participantIds.length === 0) {
-      return { splits: [], isValid: false, message: 'Enter an amount & select at least 1 person' };
+      return { splits: [], isValid: false, message: 'Select at least 1 person' };
     }
-
     if (isSolo) {
       return {
         splits: [{ memberId: 'you', amountPaise: totalPaise }],
         isValid: true,
-        message: 'Solo personal expense',
+        message: 'Solo',
       };
     }
-
     if (splitMode === 'equal') {
       return {
         splits: splitEquallyPaise(totalPaise, participantIds),
         isValid: true,
-        message: 'Remainder-safe equal split',
+        message: 'Equal split',
       };
     }
-
     if (splitMode === 'exact') {
       const exactPaiseMap = {};
       for (const id of participantIds) {
@@ -175,57 +181,44 @@ export function ExpenseModal({
       return {
         splits: res.splits,
         isValid: res.isValid,
-        remainingPaise: res.remainingPaise,
         message: res.isValid
-          ? 'Exact amounts balanced (₹0 left)'
-          : res.remainingPaise > 0
-            ? `${formatRupees(res.remainingPaise)} remaining to assign`
-            : `Over-assigned by ${formatRupees(Math.abs(res.remainingPaise))}`,
+          ? 'Exact amounts match'
+          : `${formatRupees(Math.abs(res.remainingPaise))} ${res.remainingPaise > 0 ? 'left' : 'over'}`,
       };
     }
-
-    // Percentage mode
     const res = splitByPercentagePaise(totalPaise, participantIds, percentInputs);
     const diffPct = Number(((10000 - res.totalBps) / 100).toFixed(2));
     return {
       splits: res.splits,
       isValid: res.isValid,
-      totalPct: Number((res.totalBps / 100).toFixed(2)),
-      message: res.isValid
-        ? '100% allocated'
-        : diffPct > 0
-          ? `${diffPct}% remaining`
-          : `Over by ${Math.abs(diffPct)}%`,
+      message: res.isValid ? '100%' : `${Math.abs(diffPct)}% ${diffPct > 0 ? 'left' : 'over'}`,
     };
   }, [totalPaise, participantIds, isSolo, splitMode, exactInputs, percentInputs]);
-
-  // Fuzzy duplicate check
-  const potentialDuplicate = useMemo(() => {
-    if (editingExpense || duplicateDismissed) return null;
-    return findPotentialDuplicate(
-      {
-        date,
-        totalPaise,
-        category,
-        friendIds: taggedFriendIds,
-      },
-      existingExpenses,
-      editingExpense?.id
-    );
-  }, [date, totalPaise, category, taggedFriendIds, existingExpenses, editingExpense, duplicateDismissed]);
 
   if (!isOpen) return null;
 
   const todayISO = getLocalTodayISO();
   const dateCheck = validateNotFutureDateISO(date, todayISO);
-  const canSubmit =
-    title.trim().length > 0 &&
-    totalPaise > 0 &&
-    splitEvaluation.isValid &&
-    dateCheck.valid;
+  const canProceedStep1 = title.trim().length > 0 && totalPaise > 0 && dateCheck.valid;
+  const canProceedStep2 = splitEvaluation.isValid && participantIds.length > 0;
+  const canSubmit = canProceedStep1 && canProceedStep2;
+
+  const getMemberInfo = (id) => {
+    if (id === 'you') {
+      return { id: 'you', name: 'You', avatarId: user.avatarId, avatarUrl: user.avatarUrl };
+    }
+    const f = friends.find((fr) => fr.id === id);
+    return f || { id, name: 'Friend', avatarId: 'orb', avatarUrl: null };
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (step < 3) {
+      if ((step === 1 && canProceedStep1) || (step === 2 && canProceedStep2)) {
+        setStep(step + 1);
+      }
+      return;
+    }
     if (!canSubmit) return;
 
     const now = new Date();
@@ -238,6 +231,7 @@ export function ExpenseModal({
     onSave({
       id: editingExpense ? editingExpense.id : `exp-${Date.now()}`,
       title: title.trim(),
+      note: note.trim(),
       category,
       type: isSolo ? 'solo' : 'split',
       date,
@@ -250,383 +244,461 @@ export function ExpenseModal({
     });
   };
 
-  const getMemberInfo = (id) => {
-    if (id === 'you') return { id: 'you', name: 'You', avatarId: user.avatarId, avatarUrl: user.avatarUrl, accentColor: user.accentColor };
-    return friends.find((f) => f.id === id) || { id, name: 'Friend', avatarId: 'orb', accentColor: '#64748B' };
-  };
+  const selectableCategories = CATEGORIES.filter((c) => c.id !== 'SETTLED');
+  const activeCategoryMeta = selectableCategories.find((c) => c.id === category) || selectableCategories[0];
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/75 p-0 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="safe-bottom animate-sheet-up max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[#232736] bg-[#0E1017] shadow-[0_-4px_30px_rgba(0,0,0,0.6)] sm:rounded-2xl">
-        {/* Modal Header */}
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[#232736] bg-[#0E1017]/95 px-4 py-3 backdrop-blur">
-          <div>
-            <span className="font-mono-num text-[10px] font-bold uppercase tracking-widest text-[#00F0FF]">
-              {editingExpense ? 'EDIT LEDGER ENTRY' : 'NEW LEDGER ENTRY'}
-            </span>
-            <h2 className="font-display text-lg font-bold text-white">
-              {editingExpense ? 'Update Expense' : '+ Log Expense'}
-            </h2>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 backdrop-blur-sm sm:items-center sm:p-4">
+      <div className="safe-bottom animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[26px] border border-white/10 bg-[#0A0A0D] shadow-2xl sm:rounded-[26px]">
+        {/* Clean Step Header */}
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+          <div className="flex items-center gap-3">
+            {step > 1 && (
+              <button
+                type="button"
+                onClick={() => setStep(step - 1)}
+                className="rounded-full border border-white/15 p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+                aria-label="Previous step"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
+            <div>
+              <h2 className="font-display text-lg font-bold text-white">
+                {editingExpense ? 'Edit Expense' : 'Add Expense'}
+              </h2>
+              <p className="text-xs text-zinc-400">
+                Step {step} of 3 ·{' '}
+                {step === 1
+                  ? 'Amount & details'
+                  : step === 2
+                    ? 'Payer & split'
+                    : 'Category'}
+              </p>
+            </div>
           </div>
+
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[#232736] bg-[#141722] p-1.5 text-slate-400 hover:text-white"
-            aria-label="Close modal"
+            className="rounded-xl p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            aria-label="Close"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4 p-4">
-          {/* Fast Numeric Entry */}
-          <div className="rounded-xl border border-[#232736] bg-[#12141D] p-3.5">
-            <label className="block font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              TOTAL BILL AMOUNT (₹)
-            </label>
-            <div className="mt-1 flex items-baseline gap-2">
-              <span className="font-pixel text-2xl text-[#CCFF00]">₹</span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                inputMode="decimal"
-                placeholder="0.00"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
-                autoFocus
-                className="w-full bg-transparent font-pixel text-3xl text-white placeholder:text-slate-600 focus:outline-none"
-              />
-            </div>
-          </div>
+        {/* 3-Segment Progress Pill */}
+        <div className="grid grid-cols-3 gap-1.5 px-5 pt-3">
+          {[1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              className={`h-1 rounded-full transition-colors ${
+                idx <= step ? 'bg-white' : 'bg-white/10'
+              }`}
+            />
+          ))}
+        </div>
 
-          {/* Fuzzy Duplicate Detector Banner */}
-          {potentialDuplicate && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-[#FACC15]/50 bg-[#FACC15]/10 p-3 text-xs">
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#FACC15]" />
-              <div className="flex-1">
-                <p className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-[#FACC15]">
-                  FUZZY DUPLICATE DETECTED
-                </p>
-                <p className="mt-0.5 text-slate-200">
-                  "{potentialDuplicate.title}" for{' '}
-                  <span className="font-mono-num font-bold">
-                    {formatRupees(potentialDuplicate.totalPaise)}
-                  </span>{' '}
-                  was already logged on {potentialDuplicate.date}.
-                </p>
+        <form onSubmit={handleSubmit} className="flex-1 space-y-4 overflow-y-auto p-5">
+          {/* STEP 1: Amount & Description (Heading + Note) */}
+          {step === 1 && (
+            <>
+              <div className="rounded-2xl border border-white/10 bg-[#121216] p-4">
+                <label className="block text-xs font-medium text-zinc-400">Amount</label>
+                <div className="mt-1.5 flex items-baseline gap-2">
+                  <span className="font-mono-num text-3xl font-bold text-zinc-400">₹</span>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={amountInput}
+                    onChange={(e) => setAmountInput(e.target.value)}
+                    autoFocus
+                    className="w-full bg-transparent font-mono-num text-4xl font-bold text-white placeholder:text-zinc-600 focus:outline-none"
+                  />
+                </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setDuplicateDismissed(true)}
-                className="rounded border border-[#FACC15]/40 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#FACC15] hover:bg-[#FACC15]/20"
-              >
-                IGNORE
-              </button>
-            </div>
-          )}
 
-          {/* Title & Date */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-5">
-            <div className="sm:col-span-3">
-              <label className="mb-1 block font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                WHAT WAS IT FOR?
-              </label>
-              <input
-                type="text"
-                placeholder="e.g., Chai, Uber, Dinner..."
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                className="w-full rounded-lg border border-[#232736] bg-[#12141D] px-3 py-2 text-sm text-white placeholder:text-slate-500 focus:border-[#00F0FF] focus:outline-none"
-                required
-              />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1 block font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                DATE
-              </label>
-              <input
-                type="date"
-                value={date}
-                max={todayISO}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full rounded-lg border border-[#232736] bg-[#12141D] px-2.5 py-2 font-mono-num text-xs text-white focus:border-[#00F0FF] focus:outline-none"
-                required
-              />
-            </div>
-          </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                  Heading
+                </label>
+                <input
+                  type="text"
+                  placeholder="Samosa, Chai, Cab, Dinner..."
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  className="w-full rounded-2xl border border-white/10 bg-[#121216] px-4 py-3 text-base text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
+                  required
+                />
+              </div>
 
-          {!dateCheck.valid && (
-            <p className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#EF4444]">
-              {dateCheck.reason}
-            </p>
-          )}
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                  Note <span className="text-zinc-600">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  placeholder="Add an optional note..."
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="w-full rounded-2xl border border-white/10 bg-[#121216] px-4 py-3 text-sm text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
+                />
+              </div>
 
-          {/* Category Sticker Selector */}
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              CATEGORY STICKER
-            </label>
-            <div className="flex flex-wrap gap-1.5">
-              {CATEGORIES.filter((c) => c.id !== 'SETTLED').map((cat) => {
-                const active = category === cat.id;
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setCategory(cat.id)}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 font-mono-num text-[11px] font-bold transition-all active:translate-y-0.5 ${
-                      active
-                        ? 'border-[#00F0FF] bg-[#00F0FF]/15 text-white shadow-[2px_2px_0px_#00F0FF]'
-                        : 'border-[#232736] bg-[#12141D] text-slate-400 hover:border-slate-600'
-                    }`}
-                  >
-                    <span>{cat.emoji}</span>
-                    <span>{cat.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Who Paid Switcher */}
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-              WHO PAID THE BILL?
-            </label>
-            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
-              <button
-                type="button"
-                onClick={() => handlePayerChange('you')}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-all ${
-                  paidBy === 'you'
-                    ? 'border-[#CCFF00] bg-[#CCFF00] text-[#090A0F]'
-                    : 'border-[#232736] bg-[#12141D] text-slate-300'
-                }`}
-              >
-                <FunkyLogo avatarId={user.avatarId} avatarUrl={user.avatarUrl} accentColor={user.accentColor} size={18} />
-                <span>You</span>
-              </button>
-              {friends.map((f) => {
-                const active = paidBy === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => handlePayerChange(f.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-bold transition-all ${
-                      active
-                        ? 'border-[#FF3366] bg-[#FF3366] text-white'
-                        : 'border-[#232736] bg-[#12141D] text-slate-300'
-                    }`}
-                  >
-                    <FunkyLogo avatarId={f.avatarId} avatarUrl={f.avatarUrl} accentColor={f.accentColor} size={18} />
-                    <span>{f.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Tap-to-Tag Friends */}
-          <div>
-            <div className="mb-1.5 flex items-center justify-between">
-              <label className="font-mono-num text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                TAG FRIENDS TO SPLIT WITH
-              </label>
-              <span className="inline-flex items-center gap-1 font-mono-num text-[10px] font-bold text-[#00F0FF]">
-                {isSolo ? (
-                  <>
-                    <User className="h-3 w-3" /> SOLO MODE
-                  </>
-                ) : (
-                  <>
-                    <Users className="h-3 w-3" /> {participantIds.length} IN SPLIT
-                  </>
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-zinc-400">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={date}
+                  max={todayISO}
+                  onChange={(e) => setDate(e.target.value)}
+                  className="w-full rounded-2xl border border-white/10 bg-[#121216] px-4 py-3 font-mono-num text-sm text-white focus:border-white focus:outline-none"
+                  required
+                />
+                {!dateCheck.valid && (
+                  <p className="mt-2 text-xs text-[#F87171]">{dateCheck.reason}</p>
                 )}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap gap-2">
-              {/* Toggle whether "You" are part of consumption */}
-              <button
-                type="button"
-                disabled={paidBy !== 'you'}
-                onClick={() => setIncludeYou((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all ${
-                  includeYou
-                    ? 'border-[#CCFF00] bg-[#CCFF00]/15 text-[#CCFF00]'
-                    : 'border-[#232736] bg-[#12141D] text-slate-500'
-                } ${paidBy !== 'you' ? 'opacity-80 cursor-not-allowed' : ''}`}
-                title={
-                  paidBy !== 'you'
-                    ? 'You are included when a friend paid for you'
-                    : 'Tap to toggle your personal share (e.g., off if you paid 100% on behalf of friends)'
-                }
-              >
-                <FunkyLogo avatarId={user.avatarId} avatarUrl={user.avatarUrl} accentColor={user.accentColor} size={20} />
-                <span>You</span>
-                {includeYou && <Check className="h-3 w-3" />}
-              </button>
-
-              {friends.map((f) => {
-                const tagged = taggedFriendIds.includes(f.id);
-                const isPayer = paidBy === f.id;
-                return (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => toggleFriend(f.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-all active:translate-y-0.5 ${
-                      tagged
-                        ? 'border-[#00F0FF] bg-[#00F0FF]/15 text-white shadow-[2px_2px_0px_#00F0FF]'
-                        : 'border-[#232736] bg-[#12141D] text-slate-400 hover:border-slate-600'
-                    }`}
-                  >
-                    <FunkyLogo avatarId={f.avatarId} avatarUrl={f.avatarUrl} accentColor={f.accentColor} size={20} />
-                    <span>{f.name}</span>
-                    {isPayer && (
-                      <span className="rounded bg-[#FF3366] px-1 text-[9px] font-bold text-white">
-                        PAYER
-                      </span>
-                    )}
-                    {tagged && !isPayer && <Check className="h-3 w-3 text-[#00F0FF]" />}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* 3 Split Modes (Shown when not Solo) */}
-          {!isSolo && participantIds.length > 0 && (
-            <div className="rounded-xl border border-[#232736] bg-[#12141D] p-3">
-              <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-[#090A0F] p-1">
-                {[
-                  { id: 'equal', label: 'Equal (=)' },
-                  { id: 'exact', label: 'Exact (₹)' },
-                  { id: 'percent', label: 'Percent (%)' },
-                ].map((mode) => (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => handleModeChange(mode.id)}
-                    className={`rounded-md py-1.5 font-mono-num text-[11px] font-bold transition-colors ${
-                      splitMode === mode.id
-                        ? 'bg-[#8B5CF6] text-white'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    {mode.label}
-                  </button>
-                ))}
               </div>
 
-              {/* Per-Participant Split Breakdown / Inputs */}
-              <div className="mt-3 space-y-2">
-                {participantIds.map((pid) => {
-                  const member = getMemberInfo(pid);
-                  const computed =
-                    splitEvaluation.splits.find((s) => s.memberId === pid)?.amountPaise ?? 0;
+              <button
+                type="submit"
+                disabled={!canProceedStep1}
+                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
+              >
+                <span>Next</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </>
+          )}
 
-                  return (
+          {/* STEP 2: Who Paid & Splitting Friends (Circular 4fr Grid) */}
+          {step === 2 && (
+            <>
+              <div>
+                <label className="mb-2.5 block text-xs font-medium text-zinc-400">
+                  Who paid?
+                </label>
+                <div className="grid grid-cols-4 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handlePayerChange('you')}
+                    className="flex flex-col items-center gap-1.5 focus:outline-none"
+                  >
                     <div
-                      key={pid}
-                      className="flex items-center justify-between gap-2 rounded-lg border border-[#1E2230] bg-[#0B0C12] px-2.5 py-1.5"
+                      className={`relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-all ${
+                        paidBy === 'you'
+                          ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0A0A0D]'
+                          : 'border border-white/15 opacity-70 hover:opacity-100'
+                      }`}
                     >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <FunkyLogo
-                          avatarId={member.avatarId}
-                          avatarUrl={member.avatarUrl}
-                          accentColor={member.accentColor}
-                          size={22}
-                        />
-                        <span className="truncate text-xs font-semibold text-slate-200">
-                          {member.name}
-                        </span>
-                      </div>
+                      <FunkyLogo
+                        avatarId={user.avatarId}
+                        avatarUrl={user.avatarUrl}
+                        accentColor="#FFFFFF"
+                        size={48}
+                      />
+                    </div>
+                    <span
+                      className={`max-w-full truncate text-xs ${
+                        paidBy === 'you' ? 'font-bold text-white' : 'text-zinc-400'
+                      }`}
+                    >
+                      You
+                    </span>
+                  </button>
 
-                      {splitMode === 'equal' && (
-                        <span className="font-mono-num text-xs font-bold text-[#CCFF00]">
-                          {formatRupees(computed)}
-                        </span>
-                      )}
-
-                      {splitMode === 'exact' && (
-                        <div className="flex items-center gap-1">
-                          <span className="font-mono-num text-xs text-slate-500">₹</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            inputMode="decimal"
-                            placeholder="0"
-                            value={exactInputs[pid] ?? ''}
-                            onChange={(e) =>
-                              setExactInputs((prev) => ({ ...prev, [pid]: e.target.value }))
-                            }
-                            className="w-24 rounded border border-[#2B3042] bg-[#12141D] px-2 py-1 text-right font-mono-num text-xs font-bold text-white focus:border-[#00F0FF] focus:outline-none"
+                  {friends.map((f) => {
+                    const active = paidBy === f.id;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => handlePayerChange(f.id)}
+                        className="flex flex-col items-center gap-1.5 focus:outline-none"
+                      >
+                        <div
+                          className={`relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-all ${
+                            active
+                              ? 'ring-2 ring-white ring-offset-2 ring-offset-[#0A0A0D]'
+                              : 'border border-white/15 opacity-70 hover:opacity-100'
+                          }`}
+                        >
+                          <FunkyLogo
+                            avatarId={f.avatarId}
+                            avatarUrl={f.avatarUrl}
+                            accentColor="#E4E4E7"
+                            size={48}
                           />
                         </div>
-                      )}
+                        <span
+                          className={`max-w-full truncate text-xs ${
+                            active ? 'font-bold text-white' : 'text-zinc-400'
+                          }`}
+                        >
+                          {getFirstName(f.name)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-                      {splitMode === 'percent' && (
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono-num text-[11px] text-slate-400">
-                            {formatRupees(computed)}
-                          </span>
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0"
-                              max="100"
-                              inputMode="decimal"
-                              placeholder="0"
-                              value={percentInputs[pid] ?? ''}
-                              onChange={(e) =>
-                                setPercentInputs((prev) => ({ ...prev, [pid]: e.target.value }))
-                              }
-                              className="w-16 rounded border border-[#2B3042] bg-[#12141D] px-2 py-1 text-right font-mono-num text-xs font-bold text-white focus:border-[#00F0FF] focus:outline-none"
-                            />
-                            <span className="font-mono-num text-xs text-slate-400">%</span>
-                          </div>
-                        </div>
+              <div>
+                <div className="mb-2.5 flex items-center justify-between">
+                  <label className="text-xs font-medium text-zinc-400">
+                    Split with
+                  </label>
+                  <span className="text-xs font-semibold text-white">
+                    {isSolo ? 'Solo' : `${participantIds.length} people`}
+                  </span>
+                </div>
+
+                {/* Circular 4fr Grid */}
+                <div className="grid grid-cols-4 gap-3">
+                  <button
+                    type="button"
+                    disabled={paidBy !== 'you'}
+                    onClick={() => setIncludeYou((prev) => !prev)}
+                    className={`flex flex-col items-center gap-1.5 focus:outline-none ${
+                      paidBy !== 'you' ? 'cursor-not-allowed opacity-90' : ''
+                    }`}
+                  >
+                    <div
+                      className={`relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-all ${
+                        includeYou
+                          ? 'ring-2 ring-[#4ADE80] ring-offset-2 ring-offset-[#0A0A0D]'
+                          : 'border border-dashed border-white/20 opacity-50'
+                      }`}
+                    >
+                      <FunkyLogo
+                        avatarId={user.avatarId}
+                        avatarUrl={user.avatarUrl}
+                        accentColor="#FFFFFF"
+                        size={48}
+                      />
+                      {includeYou && (
+                        <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#4ADE80] text-black">
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
                       )}
                     </div>
-                  );
-                })}
+                    <span className="max-w-full truncate text-xs font-medium text-zinc-200">
+                      You
+                    </span>
+                  </button>
+
+                  {friends.map((f) => {
+                    const tagged = taggedFriendIds.includes(f.id);
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => toggleFriend(f.id)}
+                        className="flex flex-col items-center gap-1.5 focus:outline-none"
+                      >
+                        <div
+                          className={`relative flex h-14 w-14 items-center justify-center rounded-full p-[2px] transition-all ${
+                            tagged
+                              ? 'ring-2 ring-[#4ADE80] ring-offset-2 ring-offset-[#0A0A0D]'
+                              : 'border border-white/15 opacity-60 hover:opacity-100'
+                          }`}
+                        >
+                          <FunkyLogo
+                            avatarId={f.avatarId}
+                            avatarUrl={f.avatarUrl}
+                            accentColor="#E4E4E7"
+                            size={48}
+                          />
+                          {tagged && (
+                            <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#4ADE80] text-black">
+                              <Check className="h-3 w-3" strokeWidth={3} />
+                            </span>
+                          )}
+                        </div>
+                        <span
+                          className={`max-w-full truncate text-xs ${
+                            tagged ? 'font-semibold text-white' : 'text-zinc-400'
+                          }`}
+                        >
+                          {getFirstName(f.name)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              {/* Live Split Validation Footer */}
-              <div
-                className={`mt-2.5 flex items-center justify-between rounded-lg px-2.5 py-1.5 font-mono-num text-[11px] font-bold ${
-                  splitEvaluation.isValid
-                    ? 'bg-[#CCFF00]/10 text-[#CCFF00]'
-                    : 'bg-[#FF3366]/15 text-[#FF3366]'
-                }`}
+              {!isSolo && participantIds.length > 0 && (
+                <div className="space-y-3 rounded-2xl border border-white/10 bg-[#121216] p-3.5">
+                  <div className="grid grid-cols-3 gap-1 rounded-full bg-black p-1">
+                    {[
+                      { id: 'equal', label: 'Equal' },
+                      { id: 'exact', label: 'Exact ₹' },
+                      { id: 'percent', label: '%' },
+                    ].map((mode) => (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => handleModeChange(mode.id)}
+                        className={`rounded-full py-1.5 text-xs font-semibold transition-colors ${
+                          splitMode === mode.id
+                            ? 'bg-white text-black'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {mode.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    {participantIds.map((pid) => {
+                      const member = getMemberInfo(pid);
+                      const computed =
+                        splitEvaluation.splits.find((s) => s.memberId === pid)?.amountPaise ?? 0;
+
+                      return (
+                        <div
+                          key={pid}
+                          className="flex items-center justify-between gap-2 rounded-xl bg-black/40 px-3 py-2"
+                        >
+                          <span className="truncate text-sm font-medium text-zinc-200">
+                            {pid === 'you' ? 'You' : getFirstName(member.name)}
+                          </span>
+
+                          {splitMode === 'equal' && (
+                            <span className="font-mono-num text-sm font-bold text-white">
+                              {formatRupees(computed)}
+                            </span>
+                          )}
+
+                          {splitMode === 'exact' && (
+                            <div className="flex items-center gap-1">
+                              <span className="font-mono-num text-xs text-zinc-500">₹</span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                inputMode="decimal"
+                                value={exactInputs[pid] ?? ''}
+                                onChange={(e) =>
+                                  setExactInputs((prev) => ({ ...prev, [pid]: e.target.value }))
+                                }
+                                className="w-24 rounded-lg border border-white/15 bg-[#121216] px-2.5 py-1 text-right font-mono-num text-sm font-bold text-white focus:border-white focus:outline-none"
+                              />
+                            </div>
+                          )}
+
+                          {splitMode === 'percent' && (
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono-num text-xs text-zinc-400">
+                                {formatRupees(computed)}
+                              </span>
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                max="100"
+                                inputMode="decimal"
+                                value={percentInputs[pid] ?? ''}
+                                onChange={(e) =>
+                                  setPercentInputs((prev) => ({ ...prev, [pid]: e.target.value }))
+                                }
+                                className="w-16 rounded-lg border border-white/15 bg-[#121216] px-2 py-1 text-right font-mono-num text-xs font-bold text-white focus:border-white focus:outline-none"
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {!splitEvaluation.isValid && (
+                    <p className="text-center text-xs font-medium text-[#F87171]">
+                      {splitEvaluation.message}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={!canProceedStep2}
+                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
               >
-                <span>{splitEvaluation.message}</span>
-                <span>{formatRupees(totalPaise)}</span>
-              </div>
-            </div>
+                <span>Next</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </>
           )}
 
-          {/* Submit CTA */}
-          <button
-            type="submit"
-            disabled={!canSubmit}
-            className={`brutal-btn w-full rounded-xl border py-3 font-display text-sm font-bold uppercase tracking-wider transition-all ${
-              canSubmit
-                ? 'border-[#CCFF00] bg-[#CCFF00] text-[#090A0F] shadow-[3px_3px_0px_#232736] hover:brightness-105'
-                : 'cursor-not-allowed border-[#232736] bg-[#171A24] text-slate-500'
-            }`}
-          >
-            {editingExpense
-              ? 'Save Changes'
-              : isSolo
-                ? `Log Solo Expense (${formatRupees(totalPaise)})`
-                : `Split ${formatRupees(totalPaise)} & Notify Friends`}
-          </button>
+          {/* STEP 3: Category Stickers + Confirm */}
+          {step === 3 && (
+            <>
+              <div>
+                <label className="mb-2.5 block text-xs font-medium text-zinc-400">
+                  Category
+                </label>
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                  {selectableCategories.map((cat) => {
+                    const active = category === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setCategory(cat.id)}
+                        className={`flex flex-col items-center justify-center gap-1.5 rounded-2xl border py-3 transition-all ${
+                          active
+                            ? 'border-white bg-white text-black'
+                            : 'border-white/10 bg-[#121216] text-zinc-300 hover:border-white/30'
+                        }`}
+                      >
+                        <span className="text-xl leading-none">{cat.emoji}</span>
+                        <span className="text-xs font-semibold">{cat.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Clean Review Capsule */}
+              <div className="flex items-center justify-between rounded-2xl border border-white/10 bg-[#121216] px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-white">
+                    {activeCategoryMeta.emoji} {title.trim()}
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    {isSolo
+                      ? 'Solo expense'
+                      : `${participantIds.length} people · Paid by ${
+                          paidBy === 'you' ? 'You' : getFirstName(getMemberInfo(paidBy).name)
+                        }`}
+                  </p>
+                </div>
+                <span className="font-mono-num text-lg font-bold text-white">
+                  {formatRupees(totalPaise)}
+                </span>
+              </div>
+
+              <button
+                type="submit"
+                disabled={!canSubmit}
+                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
+              >
+                {editingExpense
+                  ? 'Save Changes'
+                  : isSolo
+                    ? `Add ${formatRupees(totalPaise)}`
+                    : `Split ${formatRupees(totalPaise)}`}
+              </button>
+            </>
+          )}
         </form>
       </div>
     </div>

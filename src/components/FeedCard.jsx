@@ -7,17 +7,23 @@ import {
   Zap,
   Home,
   Handshake,
-  Lock,
+  Plane,
+  Film,
+  HeartPulse,
+  Sparkles,
+  Cookie,
   CheckCircle2,
   XCircle,
   Pencil,
   Trash2,
   Clock,
+  Check,
 } from 'lucide-react';
 import { analyzeExpenseForYou, formatRupees } from '../engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
-  computeEntryIntegrityHash,
+  getFirstName,
+  isExpenseFullySettled,
   getEntryVerificationStatus,
   canVerifyEntry,
   canCancelPendingEntry,
@@ -25,32 +31,39 @@ import {
 } from '../engine/immutableLedger.js';
 
 function CategoryGlyph({ category, isSettlement }) {
-  const iconClass = 'h-5 w-5 text-zinc-200';
-  if (isSettlement || category === 'SETTLED') return <Handshake className={iconClass} strokeWidth={1.75} />;
+  const iconClass = 'h-4 w-4 text-zinc-200';
+  if (isSettlement || category === 'SETTLED') return <Handshake className={iconClass} strokeWidth={1.8} />;
   switch (category) {
     case 'FOOD':
-      return <Utensils className={iconClass} strokeWidth={1.75} />;
+      return <Utensils className={iconClass} strokeWidth={1.8} />;
     case 'CHAI':
-      return <Coffee className={iconClass} strokeWidth={1.75} />;
+      return <Coffee className={iconClass} strokeWidth={1.8} />;
+    case 'SNACKS':
+      return <Cookie className={iconClass} strokeWidth={1.8} />;
     case 'CAB':
-      return <Car className={iconClass} strokeWidth={1.75} />;
+      return <Car className={iconClass} strokeWidth={1.8} />;
     case 'GROCERY':
-      return <ShoppingBag className={iconClass} strokeWidth={1.75} />;
+    case 'SHOPPING':
+      return <ShoppingBag className={iconClass} strokeWidth={1.8} />;
+    case 'TRAVEL':
+      return <Plane className={iconClass} strokeWidth={1.8} />;
+    case 'MOVIES':
+      return <Film className={iconClass} strokeWidth={1.8} />;
     case 'TECH':
-      return <Zap className={iconClass} strokeWidth={1.75} />;
+      return <Zap className={iconClass} strokeWidth={1.8} />;
     case 'RENT':
-      return <Home className={iconClass} strokeWidth={1.75} />;
+      return <Home className={iconClass} strokeWidth={1.8} />;
+    case 'HEALTH':
+      return <HeartPulse className={iconClass} strokeWidth={1.8} />;
     default:
-      return <ShoppingBag className={iconClass} strokeWidth={1.75} />;
+      return <Sparkles className={iconClass} strokeWidth={1.8} />;
   }
 }
 
 /**
- * Monochrome Transaction Row inspired by the attached reference UI:
- * - Matte icon tile on left
- * - Larger crisp title & concise 1-line subtitle
- * - High-contrast figure on right
- * - Mutual verification controls when awaiting approval; locked immutable record once verified
+ * Thinner 60-30-10 Expense Capsule:
+ * - Collapsed: ONLY heading + colored red/green amount (+ sleek Settled / Pending indicator)
+ * - Expanded on tap: Paid by, Note, Member shares with per-member Settle + strikethrough when settled
  */
 export function FeedCard({
   expense,
@@ -58,6 +71,7 @@ export function FeedCard({
   onEdit,
   onDelete,
   onVerifyEntry,
+  onSettleMemberSplit,
   onSelectFriend,
   isPulsing = false,
 }) {
@@ -71,6 +85,7 @@ export function FeedCard({
   const isRejectedOrVoided =
     verificationStatus === ENTRY_VERIFICATION.REJECTED ||
     verificationStatus === ENTRY_VERIFICATION.VOIDED;
+  const allMembersSettled = isExpenseFullySettled(expense);
 
   const needsMyVerification = canVerifyEntry(expense, 'you');
   const iInitiatedPending = canCancelPendingEntry(expense, 'you');
@@ -88,64 +103,40 @@ export function FeedCard({
         : friendsMap[expense.recipientId] || { id: expense.recipientId, name: 'Friend' }
       : null;
 
-  let bigFigureText = formatRupees(expense.totalPaise);
-  let bigFigureColor = 'text-white';
-  let statusHint = '';
+  // Color numbers strictly green (positive/owed) and red (negative/you owe)
+  let amountText = formatRupees(expense.totalPaise);
+  let amountColor = 'text-white';
 
   if (isRejectedOrVoided) {
-    bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-zinc-500 line-through';
-    statusHint = verificationStatus === ENTRY_VERIFICATION.REJECTED ? 'Declined' : 'Cancelled';
-  } else if (isPending) {
-    bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-zinc-200';
-    statusHint = needsMyVerification ? 'Verify' : 'Pending';
-  } else if (isSettlement) {
-    bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-zinc-300';
-    statusHint = 'Settled';
+    amountColor = 'text-zinc-500 line-through';
+  } else if (isSettlement || allMembersSettled) {
+    amountColor = 'text-zinc-400';
   } else if (!isSolo) {
     if (analysis.netImpactPaise > 0) {
-      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true });
-      bigFigureColor = 'text-white';
-      statusHint = 'Owed';
+      amountText = formatRupees(analysis.netImpactPaise, { signed: true });
+      amountColor = 'text-[#4ADE80]';
     } else if (analysis.netImpactPaise < 0) {
-      bigFigureText = formatRupees(analysis.netImpactPaise, { signed: true });
-      bigFigureColor = 'text-zinc-300';
-      statusHint = 'You owe';
+      amountText = formatRupees(analysis.netImpactPaise, { signed: true });
+      amountColor = 'text-[#F87171]';
     } else {
-      bigFigureText = '₹0';
-      bigFigureColor = 'text-zinc-500';
-      statusHint = 'Settled';
+      amountColor = 'text-zinc-400';
     }
-  } else {
-    bigFigureText = formatRupees(expense.totalPaise);
-    bigFigureColor = 'text-white';
-    statusHint = 'Personal';
   }
 
-  let subtitle = '';
-  if (isSettlement) {
-    subtitle = `${payer.name} → ${recipient?.name || 'Friend'}`;
-  } else if (isSolo) {
-    subtitle = expense.time || 'Personal';
-  } else if (isPending) {
-    subtitle = `${payer.name} · ${formatRupees(expense.totalPaise)}`;
-  } else if (expense.paidBy === 'you') {
-    subtitle = `You paid ${formatRupees(expense.totalPaise)}`;
-  } else {
-    subtitle = `${payer.name} paid ${formatRupees(expense.totalPaise)}`;
-  }
-
-  const integrityDigest = expense.integrityHash || computeEntryIntegrityHash(expense);
+  // Distinct visual styling for Pending vs Settled vs Active
+  const capsuleBorderClass = isPending
+    ? 'border-dashed border-amber-400/50 bg-[#151412]'
+    : isSettlement || allMembersSettled
+      ? 'border-white/[0.06] bg-[#0D0D11]'
+      : 'border-white/[0.09] bg-[#121216]';
 
   return (
     <article
-      className={`brutal-card brutal-card-hover rounded-[22px] px-4 py-3.5 ${
+      className={`rounded-2xl border px-3.5 py-2.5 transition-colors hover:border-white/20 ${capsuleBorderClass} ${
         isPulsing ? 'animate-live-pulse' : ''
-      } ${isRejectedOrVoided ? 'opacity-55' : ''}`}
+      } ${isRejectedOrVoided ? 'opacity-50' : ''}`}
     >
-      {/* Primary Reference-Style Row */}
+      {/* Collapsed Thinner Capsule: ONLY Heading + Status badge + Amount */}
       <div
         role="button"
         tabIndex={0}
@@ -156,40 +147,48 @@ export function FeedCard({
             setExpanded((prev) => !prev);
           }
         }}
-        className="flex cursor-pointer items-center justify-between gap-3.5 focus:outline-none"
+        className="flex cursor-pointer items-center justify-between gap-3 focus:outline-none"
       >
-        <div className="flex min-w-0 flex-1 items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#16161B]">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-[#1A1A20]">
             <CategoryGlyph category={expense.category} isSettlement={isSettlement} />
           </div>
 
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[16px] font-semibold tracking-tight text-white">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <h3
+              className={`truncate text-[15.5px] font-semibold tracking-tight ${
+                isSettlement || allMembersSettled ? 'text-zinc-300' : 'text-white'
+              }`}
+            >
               {expense.title}
             </h3>
-            <p className="mt-0.5 truncate text-[13px] text-zinc-400">{subtitle}</p>
+
+            {isPending && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                <Clock className="h-2.5 w-2.5" />
+                Pending
+              </span>
+            )}
+
+            {!isPending && (isSettlement || allMembersSettled) && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
+                <Check className="h-2.5 w-2.5" />
+                Settled
+              </span>
+            )}
           </div>
         </div>
 
-        <div className="shrink-0 text-right">
-          <span
-            className={`block font-mono-num text-[17px] font-bold tracking-tight ${bigFigureColor}`}
-          >
-            {bigFigureText}
-          </span>
-          <span className="mt-0.5 flex items-center justify-end gap-1 font-mono-num text-[11px] text-zinc-400">
-            {isPending && <Clock className="h-3 w-3 text-zinc-300" />}
-            {!isPending && !isSolo && !isRejectedOrVoided && (
-              <Lock className="h-2.5 w-2.5 text-zinc-500" />
-            )}
-            <span>{statusHint}</span>
-          </span>
-        </div>
+        <span
+          className={`shrink-0 font-mono-num text-[16px] font-bold tracking-tight ${amountColor}`}
+        >
+          {amountText}
+        </span>
       </div>
 
       {/* Inline Mutual Verification Bar for Pending Shared Entries */}
       {isPending && (needsMyVerification || iInitiatedPending) && (
-        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-2.5">
           {needsMyVerification ? (
             <>
               <button
@@ -198,7 +197,7 @@ export function FeedCard({
                   e.stopPropagation();
                   onVerifyEntry?.(expense.id, 'verify');
                 }}
-                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black hover:opacity-90"
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black hover:opacity-90"
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Verify</span>
@@ -209,7 +208,7 @@ export function FeedCard({
                   e.stopPropagation();
                   onVerifyEntry?.(expense.id, 'reject');
                 }}
-                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/[0.1]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/15 px-4 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
               >
                 <XCircle className="h-3.5 w-3.5" />
                 <span>Decline</span>
@@ -217,7 +216,7 @@ export function FeedCard({
             </>
           ) : (
             <div className="flex w-full items-center justify-between gap-2">
-              <span className="text-xs text-zinc-400">Waiting for verification</span>
+              <span className="text-xs text-amber-300/90">Awaiting friend verification</span>
               <button
                 type="button"
                 onClick={(e) => {
@@ -233,82 +232,158 @@ export function FeedCard({
         </div>
       )}
 
-      {/* Expanded Split Receipt + Immutability Lock */}
+      {/* Details Revealed ONLY On Tap */}
       {expanded && (
-        <div className="mt-3 space-y-3 border-t border-white/[0.07] pt-3">
+        <div className="mt-2.5 space-y-2.5 border-t border-white/[0.07] pt-2.5">
+          {/* Who Paid + Total + Time */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+            <span>
+              {isSettlement
+                ? `${getFirstName(payer.name, 'You')} → ${getFirstName(recipient?.name, 'Friend')}`
+                : isSolo
+                  ? `Solo · ${expense.time || 'Logged'}`
+                  : `Paid by ${payer.id === 'you' ? 'You' : getFirstName(payer.name)} · ${formatRupees(expense.totalPaise)}`}
+            </span>
+            <span className="font-mono-num text-[11px] text-zinc-500">
+              {expense.time || expense.date}
+            </span>
+          </div>
+
+          {expense.note && (
+            <p className="rounded-xl bg-black/40 px-3 py-1.5 text-xs text-zinc-300">
+              {expense.note}
+            </p>
+          )}
+
+          {/* Split Members Breakdown with Per-Member Settlement + Strikethrough */}
           {!isSettlement && !isSolo && (
             <div className="space-y-1.5 font-mono-num text-xs">
               {(expense.splits || []).map((split) => {
-                const member =
-                  split.memberId === 'you'
-                    ? { name: 'You', id: 'you' }
-                    : friendsMap[split.memberId] || { name: 'Friend', id: split.memberId };
+                const isMe = split.memberId === 'you';
+                const member = isMe
+                  ? { name: 'You', id: 'you' }
+                  : friendsMap[split.memberId] || { name: 'Friend', id: split.memberId };
+                const isMemberPayer = split.memberId === expense.paidBy;
+                const memberSettled = Boolean(split.isSettled);
+                const canSettleThisMember =
+                  !isPending &&
+                  !isRejectedOrVoided &&
+                  !isMemberPayer &&
+                  !memberSettled &&
+                  (split.amountPaise || 0) > 0 &&
+                  (expense.paidBy === 'you' || isMe) &&
+                  Boolean(onSettleMemberSplit);
 
                 return (
-                  <div key={split.memberId} className="flex items-baseline text-zinc-300">
-                    {split.memberId !== 'you' ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onSelectFriend(split.memberId);
-                        }}
-                        className="hover:text-white hover:underline"
+                  <div
+                    key={split.memberId}
+                    className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-2.5 py-1.5"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      {!isMe ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectFriend(split.memberId);
+                          }}
+                          className={`truncate hover:underline ${
+                            memberSettled ? 'line-through text-zinc-500' : 'text-zinc-200 hover:text-white'
+                          }`}
+                        >
+                          {getFirstName(member.name)}
+                        </button>
+                      ) : (
+                        <span
+                          className={
+                            memberSettled ? 'line-through text-zinc-500' : 'text-zinc-200'
+                          }
+                        >
+                          You
+                        </span>
+                      )}
+
+                      {isMemberPayer && (
+                        <span className="rounded-full bg-white/10 px-1.5 py-0.5 text-[9.5px] text-zinc-300">
+                          Payer
+                        </span>
+                      )}
+                      {memberSettled && (
+                        <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9.5px] font-semibold text-[#4ADE80]">
+                          Settled
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-2">
+                      <span
+                        className={`font-semibold ${
+                          memberSettled
+                            ? 'line-through text-zinc-500'
+                            : isMemberPayer
+                              ? 'text-zinc-300'
+                              : expense.paidBy === 'you'
+                                ? 'text-[#4ADE80]'
+                                : isMe
+                                  ? 'text-[#F87171]'
+                                  : 'text-zinc-300'
+                        }`}
                       >
-                        {member.name}
-                      </button>
-                    ) : (
-                      <span>You</span>
-                    )}
-                    <span className="receipt-leader" />
-                    <span className="font-medium text-white">
-                      {formatRupees(split.amountPaise)}
-                    </span>
+                        {formatRupees(split.amountPaise)}
+                      </span>
+
+                      {canSettleThisMember && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSettleMemberSplit(expense, split);
+                          }}
+                          className="rounded-full bg-white px-2.5 py-0.5 font-display text-[10.5px] font-bold text-black hover:opacity-90"
+                        >
+                          Settle
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-            <span className="inline-flex items-center gap-1.5 font-mono-num text-[11px] text-zinc-500">
-              {!isSolo && <Lock className="h-3 w-3" />}
-              <span>{isSolo ? expense.time || 'Personal' : `Locked · ${integrityDigest}`}</span>
-            </span>
-
-            {(mutationPerms.canEdit || mutationPerms.canDelete) && (
-              <div className="flex shrink-0 items-center gap-1.5">
-                {mutationPerms.canEdit && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onEdit(expense);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
-                    aria-label={`Edit ${expense.title}`}
-                  >
-                    <Pencil className="h-3 w-3" />
-                    <span>Edit</span>
-                  </button>
-                )}
-                {mutationPerms.canDelete && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDelete(expense.id);
-                    }}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-300 hover:bg-white/10 hover:text-white"
-                    aria-label={`Delete ${expense.title}`}
-                  >
-                    <Trash2 className="h-3 w-3" />
-                    <span>Delete</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
+          {/* Actions (Edit solo only, Delete solo + payer/owner mistaken splits) */}
+          {(mutationPerms.canEdit || mutationPerms.canDelete) && (
+            <div className="flex items-center justify-end gap-2 pt-0.5">
+              {mutationPerms.canEdit && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onEdit(expense);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/10"
+                  aria-label={`Edit ${expense.title}`}
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>Edit</span>
+                </button>
+              )}
+              {mutationPerms.canDelete && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete(expense.id);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-red-500/30 px-3 py-1 text-xs font-medium text-[#F87171] hover:bg-red-500/10"
+                  aria-label={`Delete ${expense.title}`}
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Delete</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
     </article>

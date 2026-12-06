@@ -2,13 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { ArrowRight, KeyRound, AlertCircle } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient.js';
 
+function sanitizeAuthError(msg) {
+  const text = String(msg || 'Authentication failed.');
+  return text.replace(/https?:\/\/[^\s]*supabase\.co[^\s]*/gi, 'authentication server');
+}
+
 /**
- * Minimal Email-First Seamless Auth Screen for Outlays:
- * 1. User enters their email address and taps Continue.
- * 2. Supabase sends a 6-digit login code + Magic Link (handles new or returning users seamlessly).
- * 3. Entering the code (or clicking the email link) signs right in.
+ * Outlays Login Screen:
+ * - Name + Email -> strict OTP verification (no Supabase URL displayed)
+ * - Google OAuth option that automatically imports Google profile picture
  */
 export function AuthScreen() {
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
@@ -25,36 +30,40 @@ export function AuthScreen() {
       hashParams.get('error');
 
     if (urlErr) {
-      setErrorMsg(decodeURIComponent(urlErr.replace(/\+/g, ' ')));
+      setErrorMsg(sanitizeAuthError(decodeURIComponent(urlErr.replace(/\+/g, ' '))));
       window.history.replaceState({}, document.title, window.location.pathname);
     }
   }, []);
 
-  const handleSendCode = async (e) => {
+  const handleSendOtp = async (e) => {
     e.preventDefault();
-    const cleaned = email.trim();
-    if (!supabase || !cleaned) return;
+    const cleanedName = fullName.trim();
+    const cleanedEmail = email.trim();
+    if (!supabase || !cleanedName || !cleanedEmail) return;
     setLoading(true);
     setErrorMsg('');
 
     try {
       const { error } = await supabase.auth.signInWithOtp({
-        email: cleaned,
+        email: cleanedEmail,
         options: {
-          emailRedirectTo: window.location.origin,
           shouldCreateUser: true,
+          data: {
+            full_name: cleanedName,
+            name: cleanedName,
+          },
         },
       });
       if (error) throw error;
       setCodeSent(true);
     } catch (err) {
-      setErrorMsg(err.message || 'Could not send sign-in code.');
+      setErrorMsg(sanitizeAuthError(err.message || 'Could not send OTP code.'));
     } finally {
       setLoading(false);
     }
   };
 
-  const handleVerifyCode = async (e) => {
+  const handleVerifyOtp = async (e) => {
     e.preventDefault();
     const token = otpCode.trim();
     if (!supabase || !token) return;
@@ -69,79 +78,141 @@ export function AuthScreen() {
       });
       if (error) throw error;
     } catch (err) {
-      setErrorMsg(err.message || 'Invalid or expired code.');
+      setErrorMsg(sanitizeAuthError(err.message || 'Invalid or expired OTP code.'));
     } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    if (!supabase) return;
+    setLoading(true);
+    setErrorMsg('');
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: window.location.origin },
+      });
+      if (error) throw error;
+    } catch (err) {
+      setErrorMsg(sanitizeAuthError(err.message || 'Google sign-in failed.'));
       setLoading(false);
     }
   };
 
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-black px-5 py-10">
-      <div className="w-full max-w-sm space-y-8">
-        <div className="space-y-2 text-center">
+      <div className="w-full max-w-sm space-y-7">
+        <div className="space-y-1.5 text-center">
           <h1 className="font-display text-4xl font-bold tracking-tight text-white">
             Outlays
           </h1>
-          <p className="text-sm text-zinc-400">
-            Mutual expense ledger
-          </p>
+          <p className="text-sm text-zinc-400">Mutual expense ledger</p>
         </div>
 
         <div className="ambient-card-neutral rounded-[26px] p-6">
           {!codeSent ? (
-            <form onSubmit={handleSendCode} className="space-y-5">
-              <div>
-                <label
-                  htmlFor="outlays-login-email"
-                  className="mb-2 block text-sm font-medium text-zinc-300"
+            <div className="space-y-5">
+              <form onSubmit={handleSendOtp} className="space-y-4">
+                <div>
+                  <label
+                    htmlFor="outlays-login-name"
+                    className="mb-1.5 block text-xs font-medium text-zinc-400"
+                  >
+                    Name
+                  </label>
+                  <input
+                    id="outlays-login-name"
+                    type="text"
+                    autoComplete="name"
+                    autoFocus
+                    placeholder="Your full name"
+                    value={fullName}
+                    onChange={(e) => setFullName(e.target.value)}
+                    required
+                    className="w-full rounded-2xl border border-white/15 bg-black px-4 py-3 text-base text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="outlays-login-email"
+                    className="mb-1.5 block text-xs font-medium text-zinc-400"
+                  >
+                    Email
+                  </label>
+                  <input
+                    id="outlays-login-email"
+                    type="email"
+                    autoComplete="email"
+                    placeholder="you@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    required
+                    className="w-full rounded-2xl border border-white/15 bg-black px-4 py-3 text-base text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
+                  />
+                </div>
+
+                {errorMsg && (
+                  <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[#F87171]">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{errorMsg}</span>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading || !fullName.trim() || !email.trim()}
+                  className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
                 >
-                  Email address
-                </label>
-                <input
-                  id="outlays-login-email"
-                  type="email"
-                  autoComplete="email"
-                  autoFocus
-                  placeholder="you@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  required
-                  className="w-full rounded-2xl border border-white/15 bg-black px-4 py-3.5 text-base text-white placeholder:text-zinc-600 focus:border-white focus:outline-none"
-                />
+                  <span>{loading ? 'Sending OTP...' : 'Send OTP'}</span>
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+
+              <div className="flex items-center gap-3">
+                <div className="h-px flex-1 bg-white/10" />
+                <span className="text-xs text-zinc-500">or</span>
+                <div className="h-px flex-1 bg-white/10" />
               </div>
 
-              {errorMsg && (
-                <div className="flex items-start gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />
-                  <span>{errorMsg}</span>
-                </div>
-              )}
-
               <button
-                type="submit"
-                disabled={loading || !email.trim()}
-                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-base font-bold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+                type="button"
+                disabled={loading}
+                onClick={handleGoogleLogin}
+                className="brutal-btn flex w-full items-center justify-center gap-2.5 rounded-full border border-white/15 bg-black py-3 text-sm font-semibold text-white transition-colors hover:border-white/40 disabled:opacity-40"
               >
-                <span>{loading ? 'Sending...' : 'Continue'}</span>
-                <ArrowRight className="h-4 w-4" />
+                <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="#FFFFFF"
+                    d="M21.35 11.1H12v3.8h5.35c-.25 1.45-1.15 2.7-2.5 3.5v2.9h4.05c2.35-2.15 3.7-5.35 3.7-9.15 0-.4-.05-.75-.1-1.05z"
+                  />
+                  <path
+                    fill="#D4D4D8"
+                    d="M12 22c3.3 0 6.1-1.1 8.1-2.95l-4.05-2.9c-1.1.75-2.5 1.2-4.05 1.2-3.1 0-5.75-2.1-6.7-4.95H1.15v3.05C3.2 19.55 7.3 22 12 22z"
+                  />
+                  <path
+                    fill="#A1A1AA"
+                    d="M5.3 12.4c-.25-.7-.4-1.45-.4-2.4s.15-1.7.4-2.4V4.55H1.15C.4 6.15 0 8 0 10s.4 3.85 1.15 5.45l4.15-3.05z"
+                  />
+                  <path
+                    fill="#F4F4F5"
+                    d="M12 4.65c1.8 0 3.4.6 4.65 1.85l3.5-3.5C18.05 1.15 15.25 0 12 0 7.3 0 3.2 2.45 1.15 6.05l4.15 3.05C6.25 6.75 8.9 4.65 12 4.65z"
+                  />
+                </svg>
+                <span>Continue with Google</span>
               </button>
-            </form>
+            </div>
           ) : (
-            <form onSubmit={handleVerifyCode} className="space-y-5">
+            <form onSubmit={handleVerifyOtp} className="space-y-5">
               <div className="space-y-1">
-                <p className="text-sm font-medium text-white">Check your inbox</p>
+                <p className="text-sm font-semibold text-white">Enter OTP</p>
                 <p className="truncate text-xs text-zinc-400">
-                  Sent sign-in link &amp; code to {email.trim()}
+                  Sent 6-digit OTP to {email.trim()}
                 </p>
               </div>
 
               <div>
-                <label
-                  htmlFor="outlays-login-otp"
-                  className="mb-2 block text-xs font-medium uppercase tracking-wider text-zinc-400"
-                >
-                  Verification code
-                </label>
                 <div className="relative">
                   <KeyRound className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
                   <input
@@ -149,7 +220,7 @@ export function AuthScreen() {
                     type="text"
                     inputMode="numeric"
                     autoFocus
-                    placeholder="6-digit code"
+                    placeholder="6-digit OTP"
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value)}
                     required
@@ -159,8 +230,8 @@ export function AuthScreen() {
               </div>
 
               {errorMsg && (
-                <div className="flex items-start gap-2 rounded-xl border border-white/15 bg-white/[0.04] px-3.5 py-2.5 text-xs text-zinc-200">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-300" />
+                <div className="flex items-start gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[#F87171]">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
                   <span>{errorMsg}</span>
                 </div>
               )}
@@ -168,9 +239,9 @@ export function AuthScreen() {
               <button
                 type="submit"
                 disabled={loading || !otpCode.trim()}
-                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-2xl bg-white py-3.5 text-base font-bold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
+                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity hover:opacity-90 disabled:opacity-40"
               >
-                <span>{loading ? 'Verifying...' : 'Sign In'}</span>
+                <span>{loading ? 'Verifying...' : 'Verify & Enter'}</span>
                 <ArrowRight className="h-4 w-4" />
               </button>
 
@@ -184,15 +255,15 @@ export function AuthScreen() {
                   }}
                   className="hover:text-white"
                 >
-                  Use another email
+                  Change details
                 </button>
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={handleSendCode}
+                  onClick={handleSendOtp}
                   className="hover:text-white disabled:opacity-40"
                 >
-                  Resend code
+                  Resend OTP
                 </button>
               </div>
             </form>

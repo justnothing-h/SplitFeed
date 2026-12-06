@@ -45,8 +45,12 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
         : undefined;
 
     const splits = (row.expense_splits || []).map((s) => ({
+      id: s.id,
       memberId: resolveMemberId(s.user_id, s.friend_id),
       amountPaise: s.amount_paise,
+      isSettled: Boolean(s.is_settled),
+      settledAt: s.settled_at ? new Date(s.settled_at).getTime() : null,
+      settlementExpenseId: s.settlement_expense_id || null,
     }));
 
     const auditLogs = [...(row.expense_audit_logs || [])]
@@ -72,6 +76,7 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
     return {
       id: row.id,
       title: row.title,
+      note: row.note || '',
       category: row.category,
       type: row.expense_type,
       date: row.expense_date,
@@ -393,8 +398,17 @@ export async function saveCloudExpense(expense) {
     })),
     p_expense_id: isEdit ? expense.id : null,
   };
+  if (expense.note) {
+    rpcPayload.p_note = expense.note;
+  }
 
-  const { data, error } = await supabase.rpc('create_expense_with_splits', rpcPayload);
+  let { data, error } = await supabase.rpc('create_expense_with_splits', rpcPayload);
+  if (error && rpcPayload.p_note !== undefined && isSchemaMissingError(error)) {
+    const { p_note: _ignored, ...legacyPayload } = rpcPayload;
+    const fallback = await supabase.rpc('create_expense_with_splits', legacyPayload);
+    data = fallback.data;
+    error = fallback.error;
+  }
   if (error) throw error;
   return data;
 }
@@ -540,6 +554,25 @@ export async function verifyCloudSharedEntry(expenseId, decision) {
   const { data, error } = await supabase.rpc('verify_shared_entry', {
     p_expense_id: expenseId,
     p_decision: decision,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function settleCloudSplitMember({
+  expenseId,
+  memberId,
+  method = 'upi',
+  utr = null,
+}) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const memberIsYou = memberId === 'you';
+  const { data, error } = await supabase.rpc('settle_split_member', {
+    p_expense_id: expenseId,
+    p_member_friend_id: memberIsYou ? null : memberId,
+    p_member_is_you: memberIsYou,
+    p_method: method,
+    p_utr: utr || null,
   });
   if (error) throw error;
   return data;

@@ -146,8 +146,8 @@ export function InsightsView({
         </>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="ambient-card-neutral rounded-[24px] p-5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-300">
+          <div className="ambient-card-lime rounded-[24px] p-5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#4ADE80]">
               <ArrowDownLeft className="h-4 w-4" />
               <span>Owed to you</span>
             </div>
@@ -173,7 +173,7 @@ export function InsightsView({
                         {getFirstName(row.friend.name)}
                       </span>
                     </div>
-                    <span className="font-mono-num text-sm font-bold text-white">
+                    <span className="font-mono-num text-sm font-bold text-[#4ADE80]">
                       +{formatRupees(row.netPaise)}
                     </span>
                   </button>
@@ -182,8 +182,8 @@ export function InsightsView({
             </div>
           </div>
 
-          <div className="ambient-card-neutral rounded-[24px] p-5">
-            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          <div className="ambient-card-red rounded-[24px] p-5">
+            <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[#F87171]">
               <ArrowUpRight className="h-4 w-4" />
               <span>You owe</span>
             </div>
@@ -209,7 +209,7 @@ export function InsightsView({
                         {getFirstName(row.friend.name)}
                       </span>
                     </div>
-                    <span className="font-mono-num text-sm font-semibold text-zinc-300">
+                    <span className="font-mono-num text-sm font-semibold text-[#F87171]">
                       {formatRupees(row.netPaise, { signed: true })}
                     </span>
                   </button>
