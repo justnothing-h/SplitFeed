@@ -13,7 +13,24 @@ alter table public.expenses
 alter table public.expense_splits
   add column if not exists is_settled boolean not null default false,
   add column if not exists settled_at timestamptz,
-  add column if not exists settlement_expense_id uuid references public.expenses(id) on delete set null;
+  add column if not exists settlement_expense_id uuid;
+
+-- Drop redundant FK on settlement_expense_id so PostgREST embed expenses -> expense_splits stays unambiguous
+do $$
+declare
+  v_con text;
+begin
+  for v_con in
+    select c.conname
+    from pg_constraint c
+    join pg_attribute a on a.attrelid = c.conrelid and a.attnum = any(c.conkey)
+    where c.conrelid = 'public.expense_splits'::regclass
+      and c.contype = 'f'
+      and a.attname = 'settlement_expense_id'
+  loop
+    execute format('alter table public.expense_splits drop constraint %I', v_con);
+  end loop;
+end $$;
 
 -- 2. Upgrade create_expense_with_splits to accept optional `p_note`
 create or replace function public.create_expense_with_splits(
@@ -369,5 +386,7 @@ end;
 $$;
 
 grant execute on function public.settle_split_member(uuid, uuid, boolean, text, text) to authenticated;
+
+notify pgrst, 'reload schema';
 
 commit;
