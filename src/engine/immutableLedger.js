@@ -20,6 +20,33 @@ export function getFirstName(fullName, fallback = 'Friend') {
 }
 
 /**
+ * Sort story nodes by balance magnitude descending (largest rupee amount first).
+ */
+export function sortFriendsByBalanceAmount(friends, byFriendMap = {}) {
+  return [...(friends || [])].sort((a, b) => {
+    const netA = byFriendMap[a.id]?.netPaise ?? 0;
+    const netB = byFriendMap[b.id]?.netPaise ?? 0;
+    const absDiff = Math.abs(netB) - Math.abs(netA);
+    if (absDiff !== 0) return absDiff;
+    if (netB !== netA) return netB - netA;
+    return getFirstName(a.name).localeCompare(getFirstName(b.name));
+  });
+}
+
+/**
+ * True when an entry is a settlement or every non-payer split member is settled.
+ */
+export function isExpenseFullySettled(expense) {
+  if (!expense) return false;
+  if (expense.type === 'settlement') return true;
+  if (expense.type !== 'split') return false;
+  const nonPayerSplits = (expense.splits || []).filter(
+    (s) => s.memberId !== expense.paidBy && (s.amountPaise || 0) > 0
+  );
+  return nonPayerSplits.length > 0 && nonPayerSplits.every((s) => Boolean(s.isSettled));
+}
+
+/**
  * Validate YYYY-MM-DD against today's local date so future-dated entries are rejected.
  */
 export function validateNotFutureDateISO(dateStr, todayStr) {

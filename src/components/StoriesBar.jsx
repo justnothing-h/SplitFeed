@@ -1,14 +1,15 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Plus } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { formatRupees } from '../engine/ledger.js';
-import { getFirstName } from '../engine/immutableLedger.js';
+import { getFirstName, sortFriendsByBalanceAmount } from '../engine/immutableLedger.js';
 
 /**
- * Minimal Monochrome Stories Bar:
- * - Bigger story avatars (66px ring)
- * - Strictly First Name visible on every friend story
- * - Restrained monochrome + subtle semantic balance text
+ * 60-30-10 Stories Strip:
+ * - Bigger avatars (66px rings)
+ * - First name only
+ * - Sorted strictly by balance magnitude (largest rupee amounts first)
+ * - Red & green numbers for visual distinction
  */
 export function StoriesBar({
   user,
@@ -23,13 +24,18 @@ export function StoriesBar({
   const { overallNetPaise = 0, byFriend } = ledgerSummary;
   const isAllSelected = !activeFriendId;
 
-  let youPillClass = 'bg-white/[0.08] text-zinc-300';
+  const sortedFriends = useMemo(
+    () => sortFriendsByBalanceAmount(friends, byFriend),
+    [friends, byFriend]
+  );
+
+  let youPillClass = 'bg-[#1A1A20] text-zinc-300';
   let youPillText = 'All';
   if (overallNetPaise > 0) {
-    youPillClass = 'bg-white text-black';
+    youPillClass = 'bg-emerald-500/15 text-[#4ADE80]';
     youPillText = formatRupees(overallNetPaise, { signed: true, compact: true });
   } else if (overallNetPaise < 0) {
-    youPillClass = 'bg-white/[0.12] text-zinc-100';
+    youPillClass = 'bg-red-500/15 text-[#F87171]';
     youPillText = formatRupees(overallNetPaise, { signed: true, compact: true });
   }
 
@@ -72,25 +78,25 @@ export function StoriesBar({
           </span>
         </button>
 
-        {/* Friend Stories (Strictly First Name Only) */}
-        {friends.map((friend) => {
+        {/* Sorted Friend Stories (First Name Only) */}
+        {sortedFriends.map((friend) => {
           const stats = byFriend[friend.id] || { netPaise: 0 };
           const net = stats.netPaise;
           const isSelected = activeFriendId === friend.id;
           const isPulsing = pulsingFriendIds.includes(friend.id);
           const firstName = getFirstName(friend.name);
 
-          let ringClass = 'border border-white/20';
-          let pillClass = 'bg-white/[0.06] text-zinc-400';
+          let ringClass = 'border border-white/15';
+          let pillClass = 'bg-[#16161B] text-zinc-500';
           let shareText = '₹0';
 
           if (net > 0) {
-            ringClass = 'border-2 border-white';
-            pillClass = 'bg-white text-black';
+            ringClass = 'border-2 border-[#4ADE80]/80';
+            pillClass = 'bg-emerald-500/15 text-[#4ADE80]';
             shareText = formatRupees(net, { signed: true });
           } else if (net < 0) {
-            ringClass = 'border-2 border-zinc-400';
-            pillClass = 'bg-white/[0.12] text-zinc-100';
+            ringClass = 'border-2 border-[#F87171]/80';
+            pillClass = 'bg-red-500/15 text-[#F87171]';
             shareText = formatRupees(net, { signed: true });
           }
 
@@ -139,7 +145,7 @@ export function StoriesBar({
           onClick={onOpenAddFriend}
           className="group flex w-[72px] shrink-0 flex-col items-center focus:outline-none"
         >
-          <div className="flex h-[66px] w-[66px] items-center justify-center rounded-full border border-dashed border-zinc-700 bg-[#0D0D10] text-zinc-300 transition-colors group-hover:border-white group-hover:text-white group-active:scale-95">
+          <div className="flex h-[66px] w-[66px] items-center justify-center rounded-full border border-dashed border-zinc-700 bg-[#121216] text-zinc-300 transition-colors group-hover:border-white group-hover:text-white group-active:scale-95">
             <Plus className="h-6 w-6" strokeWidth={2} />
           </div>
           <span className="mt-2 text-[13px] font-medium text-zinc-400 group-hover:text-white">

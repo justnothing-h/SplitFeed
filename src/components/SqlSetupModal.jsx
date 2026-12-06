@@ -4,13 +4,14 @@ import schemaSql from '../../supabase/schema.sql?raw';
 import phase3Sql from '../../supabase/phase3_realtime_audit.sql?raw';
 import phase5Sql from '../../supabase/phase5_two_step_settlement.sql?raw';
 import phase6Sql from '../../supabase/phase6_immutable_outlays.sql?raw';
+import phase7Sql from '../../supabase/phase7_outlays_v3.sql?raw';
 
 /**
  * Shown in Outlays if Supabase tables or RPCs haven't been created yet.
  */
 export function SqlSetupModal({
   isOpen,
-  initialTab = 'phase6',
+  initialTab = 'phase7',
   onClose,
   onRetrySync,
 }) {
@@ -27,22 +28,26 @@ export function SqlSetupModal({
   if (!isOpen) return null;
 
   const activeSql =
-    activeSqlTab === 'phase6'
-      ? phase6Sql
-      : activeSqlTab === 'phase5'
-        ? phase5Sql
-        : activeSqlTab === 'phase3'
-          ? phase3Sql
-          : schemaSql;
+    activeSqlTab === 'phase7'
+      ? phase7Sql
+      : activeSqlTab === 'phase6'
+        ? phase6Sql
+        : activeSqlTab === 'phase5'
+          ? phase5Sql
+          : activeSqlTab === 'phase3'
+            ? phase3Sql
+            : schemaSql;
 
   const activeFilename =
-    activeSqlTab === 'phase6'
-      ? 'supabase/phase6_immutable_outlays.sql'
-      : activeSqlTab === 'phase5'
-        ? 'supabase/phase5_two_step_settlement.sql'
-        : activeSqlTab === 'phase3'
-          ? 'supabase/phase3_realtime_audit.sql'
-          : 'supabase/schema.sql';
+    activeSqlTab === 'phase7'
+      ? 'supabase/phase7_outlays_v3.sql'
+      : activeSqlTab === 'phase6'
+        ? 'supabase/phase6_immutable_outlays.sql'
+        : activeSqlTab === 'phase5'
+          ? 'supabase/phase5_two_step_settlement.sql'
+          : activeSqlTab === 'phase3'
+            ? 'supabase/phase3_realtime_audit.sql'
+            : 'supabase/schema.sql';
 
   const handleCopy = async () => {
     try {
@@ -76,9 +81,10 @@ export function SqlSetupModal({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-4 gap-1 rounded-xl bg-black p-1">
+        <div className="mt-3 grid grid-cols-5 gap-1 rounded-xl bg-black p-1">
           {[
-            { id: 'phase6', label: 'Immutable' },
+            { id: 'phase7', label: 'Splits' },
+            { id: 'phase6', label: 'Lock' },
             { id: 'phase5', label: '2-Step' },
             { id: 'phase3', label: 'Realtime' },
             { id: 'phase2', label: 'Base' },
@@ -90,7 +96,7 @@ export function SqlSetupModal({
                 setActiveSqlTab(tab.id);
                 setCopied(false);
               }}
-              className={`rounded-lg py-2 font-mono-num text-xs font-semibold ${
+              className={`rounded-lg py-2 font-mono-num text-[11px] font-semibold ${
                 activeSqlTab === tab.id ? 'bg-white text-black' : 'text-zinc-400 hover:text-white'
               }`}
             >

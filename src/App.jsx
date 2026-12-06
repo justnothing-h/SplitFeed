@@ -25,6 +25,7 @@ import {
 } from './engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
+  isExpenseFullySettled,
   validateNotFutureDateISO,
   computeEntryIntegrityHash,
   canVerifyEntry,
@@ -54,6 +55,7 @@ import {
   saveCloudExpense,
   deleteCloudExpense,
   verifyCloudSharedEntry,
+  settleCloudSplitMember,
   saveCloudMyUpiId,
   saveCloudFriendUpiId,
   fetchCloudSettlementRequests,
@@ -61,6 +63,10 @@ import {
   respondCloudSettlementRequest,
   isSchemaMissingError,
 } from './lib/cloudAdapter.js';
+import {
+  resolveBackNavigationStep,
+  getActiveNavDepth,
+} from './lib/navigationHistory.js';
 import {
   subscribeToOutlaysRealtime,
   getBrowserNotificationPermission,
@@ -174,6 +180,7 @@ export default function App() {
 
   // Modals & notifications
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
+  const [expenseModalStep, setExpenseModalStep] = useState(1);
   const [editingExpense, setEditingExpense] = useState(null);
   const [defaultModalFriendId, setDefaultModalFriendId] = useState(null);
   const [addFriendOpen, setAddFriendOpen] = useState(false);
@@ -190,6 +197,96 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   const pulseTimersRef = useRef([]);
+  const navDepthRef = useRef(0);
+  const navStateRef = useRef({});
+  navStateRef.current = {
+    settleTarget,
+    addFriendOpen,
+    notifModalOpen,
+    editProfileOpen,
+    sqlSetupOpen,
+    expenseModalOpen,
+    expenseModalStep,
+    drawerFriendId,
+    activeTab,
+  };
+
+  // Android Back Button & Browser History Stack Support
+  useEffect(() => {
+    const nextDepth = getActiveNavDepth({
+      settleTarget,
+      addFriendOpen,
+      notifModalOpen,
+      editProfileOpen,
+      sqlSetupOpen,
+      expenseModalOpen,
+      expenseModalStep,
+      drawerFriendId,
+      activeTab,
+    });
+
+    if (nextDepth > navDepthRef.current) {
+      for (let d = navDepthRef.current + 1; d <= nextDepth; d++) {
+        window.history.pushState({ outlaysDepth: d }, '');
+      }
+    }
+    navDepthRef.current = nextDepth;
+  }, [
+    settleTarget,
+    addFriendOpen,
+    notifModalOpen,
+    editProfileOpen,
+    sqlSetupOpen,
+    expenseModalOpen,
+    expenseModalStep,
+    drawerFriendId,
+    activeTab,
+  ]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const transition = resolveBackNavigationStep(navStateRef.current);
+      if (transition.action === 'stayAtRoot') return;
+
+      navDepthRef.current = Math.max(0, navDepthRef.current - 1);
+      switch (transition.action) {
+        case 'closeSqlSetup':
+          setSqlSetupOpen(false);
+          break;
+        case 'closeSettleModal':
+          setSettleTarget(null);
+          break;
+        case 'closeAddFriendModal':
+          setAddFriendOpen(false);
+          break;
+        case 'closeNotifications':
+          setNotifModalOpen(false);
+          break;
+        case 'closeEditProfile':
+          setEditProfileOpen(false);
+          break;
+        case 'prevExpenseStep':
+          setExpenseModalStep(transition.nextStep);
+          break;
+        case 'closeExpenseModal':
+          setExpenseModalOpen(false);
+          setEditingExpense(null);
+          setExpenseModalStep(1);
+          break;
+        case 'closeFriendDrawer':
+          setDrawerFriendId(null);
+          break;
+        case 'switchTabFeed':
+          setActiveTab('feed');
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const triggerPulse = useCallback((expenseId, friendIds = []) => {
     if (expenseId) {
@@ -345,7 +442,20 @@ export default function App() {
       setCloudSyncing(true);
       try {
         const profile = await fetchMyProfile(activeSession.user.id);
-        setCloudProfile(profile);
+        const oauthAvatar =
+          activeSession.user.user_metadata?.avatar_url ||
+          activeSession.user.user_metadata?.picture ||
+          null;
+        if (profile && !profile.avatar_url && oauthAvatar) {
+          supabase
+            .from('profiles')
+            .update({ avatar_url: oauthAvatar })
+            .eq('id', activeSession.user.id)
+            .then(() => {});
+          setCloudProfile({ ...profile, avatar_url: oauthAvatar });
+        } else {
+          setCloudProfile(profile);
+        }
 
         if (profile?.onboarded) {
           const claimed = await claimShadowProfiles();
@@ -520,9 +630,17 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     return expenses.filter((exp) => {
       const analysis = analyzeExpenseForYou(exp);
+      const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
       if (filterType === 'SOLO' && analysis.kind !== 'solo') return false;
       if (filterType === 'SPLIT' && analysis.kind !== 'split') return false;
-      if (filterType === 'SETTLEMENTS' && exp.type !== 'settlement') return false;
+      if (filterType === 'SETTLEMENTS' && !isSettled) return false;
+      if (
+        filterType === 'PENDING' &&
+        exp.verificationStatus !== ENTRY_VERIFICATION.PENDING &&
+        !(exp.type === 'split' && !isSettled)
+      ) {
+        return false;
+      }
 
       if (!q) return true;
       const titleMatch = (exp.title || '').toLowerCase().includes(q);
@@ -767,6 +885,24 @@ export default function App() {
     setSettleTarget({ friend, netPaise });
   };
 
+  const handleSettleMemberSplit = (expense, split) => {
+    if (!expense || !split) return;
+    const isPayingFriend = split.memberId === 'you';
+    const targetFriendId = isPayingFriend ? expense.paidBy : split.memberId;
+    const friend = friendsMap[targetFriendId];
+    if (!friend) return;
+
+    setDrawerFriendId(null);
+    setSettleTarget({
+      friend,
+      netPaise: isPayingFriend ? -split.amountPaise : split.amountPaise,
+      fixedAmountPaise: split.amountPaise,
+      sourceExpenseId: expense.id,
+      splitMemberId: split.memberId,
+      sourceTitle: expense.title,
+    });
+  };
+
   const handleSaveUpi = async ({ friendId, upiId, isOwnUpi }) => {
     const clean = (upiId || '').trim();
     if (!clean) return;
@@ -799,7 +935,7 @@ export default function App() {
     }
   };
 
-  // Step 1 of Two-Step Mutual Approval Settlement (does NOT modify balance until Step 2 approves)
+  // Settle overall (2-step request) OR individual split member share
   const handleConfirmSettle = async ({
     friend,
     netPaise,
@@ -807,7 +943,87 @@ export default function App() {
     method,
     txRef = '',
     upiRef = '',
+    sourceExpenseId = null,
+    splitMemberId = null,
   }) => {
+    const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
+
+    // Individual split-member settlement (e.g. settling Harshit's ₹30 share independently)
+    if (sourceExpenseId && splitMemberId) {
+      if (isCloudActive && session?.user?.id) {
+        try {
+          setCloudSyncing(true);
+          await settleCloudSplitMember({
+            expenseId: sourceExpenseId,
+            memberId: splitMemberId,
+            method,
+            utr: upiRef || txRef || null,
+          });
+          const ledger = await fetchCloudLedger(session.user.id);
+          setCloudFriends(ledger.friends);
+          setCloudExpenses(ledger.expenses);
+          setSettleTarget(null);
+          triggerPulse(sourceExpenseId, [friend.id]);
+          showToast(
+            'Share Settled',
+            `${getFirstName(splitMemberId === 'you' ? 'You' : friend.name)} settled ${formatRupees(settlePaise)}`
+          );
+        } catch (err) {
+          if (isSchemaMissingError(err)) {
+            setSqlInitialTab('phase7');
+            setSqlSetupOpen(true);
+          } else {
+            showToast('Settlement Failed', err.message || 'Could not settle split share.');
+          }
+        } finally {
+          setCloudSyncing(false);
+        }
+        return;
+      }
+
+      const memberName = splitMemberId === 'you' ? 'You' : getFirstName(friend.name);
+      const payerActor = splitMemberId === 'you' ? 'you' : friend.id;
+      const recipientActor = splitMemberId === 'you' ? friend.id : 'you';
+      const nowTime = new Date().toLocaleTimeString('en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+      });
+      const settlementEntry = {
+        id: `settle-${Date.now()}`,
+        title: `${memberName} settled share`,
+        category: 'SETTLED',
+        type: 'settlement',
+        date: getLocalTodayISO(),
+        time: nowTime,
+        createdAt: Date.now(),
+        paidBy: payerActor,
+        recipientId: recipientActor,
+        totalPaise: settlePaise,
+        splitMode: 'exact',
+        splits: [],
+        verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+        isLocked: true,
+      };
+      setLocalExpenses((prev) => [
+        settlementEntry,
+        ...prev.map((exp) =>
+          exp.id === sourceExpenseId
+            ? {
+                ...exp,
+                splits: (exp.splits || []).map((s) =>
+                  s.memberId === splitMemberId ? { ...s, isSettled: true } : s
+                ),
+              }
+            : exp
+        ),
+      ]);
+      setSettleTarget(null);
+      triggerPulse(sourceExpenseId, [friend.id]);
+      showToast('Share Settled', `${memberName} · ${formatRupees(settlePaise)}`);
+      return;
+    }
+
     const check = canInitiateTwoStepSettlement({
       friend,
       netPaise,
@@ -816,11 +1032,10 @@ export default function App() {
       isCloudActive,
     });
     if (!check.allowed) {
-      showToast('🔒 CANNOT INITIATE SETTLEMENT', check.reason);
+      showToast('Cannot Settle', check.reason);
       return;
     }
 
-    const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
     const payerIsYou = netPaise < 0;
 
     if (isCloudActive && session?.user?.id) {
@@ -1433,7 +1648,7 @@ export default function App() {
           <main className="flex-1 pb-24 lg:pb-6">
             {activeTab === 'feed' ? (
               <>
-                {/* Minimal Monochrome Summary Strip */}
+                {/* 60-30-10 Summary Strip with Green/Red Numbers */}
                 <section
                   aria-label="Balances"
                   className="grid grid-cols-3 gap-2.5 px-4 pt-4"
@@ -1454,12 +1669,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('insights')}
-                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
+                    className="ambient-card-lime brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
                   >
                     <span className="block text-xs font-medium text-zinc-400">
                       Owed
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-white sm:text-[19px]">
+                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-[#4ADE80] sm:text-[19px]">
                       +{formatRupees(ledgerSummary.totalToReceivePaise)}
                     </p>
                   </button>
@@ -1467,12 +1682,12 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setActiveTab('insights')}
-                    className="ambient-card-neutral brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
+                    className="ambient-card-red brutal-card-hover min-w-0 rounded-[22px] p-3.5 text-left sm:p-4"
                   >
                     <span className="block text-xs font-medium text-zinc-400">
                       You owe
                     </span>
-                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-zinc-300 sm:text-[19px]">
+                    <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-[#F87171] sm:text-[19px]">
                       -{formatRupees(ledgerSummary.totalToPayPaise)}
                     </p>
                   </button>
@@ -1566,9 +1781,10 @@ export default function App() {
                   <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
                     {[
                       { id: 'ALL', label: 'All' },
-                      { id: 'SOLO', label: 'Solo' },
-                      { id: 'SPLIT', label: 'Split' },
+                      { id: 'PENDING', label: 'Pending' },
                       { id: 'SETTLEMENTS', label: 'Settled' },
+                      { id: 'SPLIT', label: 'Split' },
+                      { id: 'SOLO', label: 'Solo' },
                     ].map((pill) => {
                       const active = filterType === pill.id;
                       return (
@@ -1646,6 +1862,7 @@ export default function App() {
                               onEdit={openEditExpense}
                               onDelete={handleDeleteExpense}
                               onVerifyEntry={handleVerifyEntry}
+                              onSettleMemberSplit={handleSettleMemberSplit}
                               onSelectFriend={(fid) => setDrawerFriendId(fid)}
                             />
                           ))}
@@ -1730,9 +1947,9 @@ export default function App() {
                               <span
                                 className={`font-mono-num text-sm font-bold ${
                                   s.netPaise > 0
-                                    ? 'text-white'
+                                    ? 'text-[#4ADE80]'
                                     : s.netPaise < 0
-                                      ? 'text-zinc-300'
+                                      ? 'text-[#F87171]'
                                       : 'text-zinc-500'
                                 }`}
                               >
@@ -1834,13 +2051,15 @@ export default function App() {
         onClose={() => {
           setExpenseModalOpen(false);
           setEditingExpense(null);
+          setExpenseModalStep(1);
         }}
         onSave={handleSaveExpense}
         user={user}
         friends={friends}
-        existingExpenses={expenses}
         editingExpense={editingExpense}
         defaultFriendId={defaultModalFriendId}
+        step={expenseModalStep}
+        onStepChange={setExpenseModalStep}
       />
 
       <FriendDrawer
@@ -1853,6 +2072,7 @@ export default function App() {
         onSettleUp={handleSettleUp}
         onRespondSettlementRequest={handleRespondSettlementRequest}
         onVerifyEntry={handleVerifyEntry}
+        onSettleMemberSplit={handleSettleMemberSplit}
         onRemoveFriend={handleRemoveFriend}
         onLogWithFriend={(fid) => {
           setDrawerFriendId(null);
@@ -1931,7 +2151,10 @@ export default function App() {
         friend={settleTarget?.friend || null}
         user={user}
         netPaise={settleTarget?.netPaise || 0}
-        isCloudActive={isCloudActive}
+        fixedAmountPaise={settleTarget?.fixedAmountPaise || null}
+        sourceExpenseId={settleTarget?.sourceExpenseId || null}
+        splitMemberId={settleTarget?.splitMemberId || null}
+        sourceTitle={settleTarget?.sourceTitle || ''}
         onClose={() => setSettleTarget(null)}
         onConfirmSettle={handleConfirmSettle}
         onSaveUpi={handleSaveUpi}

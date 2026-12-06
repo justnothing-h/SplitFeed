@@ -104,20 +104,20 @@ export function UpiQrCard({
   if (!hasAnyValidVpaUri) return null;
 
   return (
-    <div className="rounded-xl border border-white/[0.08] bg-[#0A0A0C] p-3">
-      <div className="flex items-center justify-between gap-2 pb-2">
-        <span className="flex items-center gap-1.5 font-mono-num text-[10px] font-semibold text-zinc-300">
+    <div className="rounded-2xl border border-white/10 bg-[#121216] p-3.5">
+      <div className="flex items-center justify-between gap-2 pb-2.5">
+        <span className="flex items-center gap-1.5 font-mono-num text-[11px] font-semibold text-zinc-300">
           <QrCode className="h-3.5 w-3.5 text-zinc-400" />
-          <span>UPI QR Code</span>
+          <span>UPI QR</span>
         </span>
 
-        <div className="flex items-center gap-1 rounded-full bg-white/[0.05] p-0.5 font-mono-num text-[9.5px]">
+        <div className="flex items-center gap-1 rounded-full bg-black p-0.5 font-mono-num text-[10px]">
           <button
             type="button"
             onClick={() => onToggleIncludeAmount(true)}
-            className={`rounded-full px-2 py-0.5 transition-colors ${
+            className={`rounded-full px-2.5 py-0.5 transition-colors ${
               includeAmountInQr
-                ? 'bg-white font-bold text-[#0A0A0C]'
+                ? 'bg-white font-bold text-black'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -126,9 +126,9 @@ export function UpiQrCard({
           <button
             type="button"
             onClick={() => onToggleIncludeAmount(false)}
-            className={`rounded-full px-2 py-0.5 transition-colors ${
+            className={`rounded-full px-2.5 py-0.5 transition-colors ${
               !includeAmountInQr
-                ? 'bg-white font-bold text-[#0A0A0C]'
+                ? 'bg-white font-bold text-black'
                 : 'text-zinc-400 hover:text-white'
             }`}
           >
@@ -138,7 +138,7 @@ export function UpiQrCard({
       </div>
 
       {!validation.valid ? (
-        <div className="flex items-center gap-2 rounded-lg border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2.5 text-[11px] text-[#EF4444]">
+        <div className="flex items-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-[#F87171]">
           <AlertTriangle className="h-4 w-4 shrink-0" />
           <span>{validation.reason}</span>
         </div>
@@ -153,23 +153,17 @@ export function UpiQrCard({
                   ? `Validated UPI QR for ${formatRupees(settlePaise)}`
                   : 'Validated VPA Only UPI QR'
               }
-              className="h-36 w-36 rounded-lg bg-white p-1.5"
+              className="h-36 w-36 rounded-xl bg-white p-1.5"
             />
           )}
-          <div className="mt-2 flex items-center gap-1 font-mono-num text-[10px] text-[#A3E635]">
+          <div className="mt-2 flex items-center gap-1 font-mono-num text-[10.5px] text-[#4ADE80]">
             <CheckCircle2 className="h-3 w-3" />
             <span>
               {includeAmountInQr
-                ? `Payload verified (${formatRupees(settlePaise)})`
-                : 'Static VPA QR verified (enter amount in app)'}
+                ? `${formatRupees(settlePaise)} QR ready`
+                : 'VPA Only QR ready'}
             </span>
           </div>
-          {includeAmountInQr && (
-            <p className="mt-1 text-center text-[10px] text-zinc-500">
-              If PhonePe shows a Security Reason decline on P2P fixed-amount QR, switch to{' '}
-              <strong className="text-zinc-300">VPA Only</strong> or copy UPI ID manually.
-            </p>
-          )}
         </div>
       )}
     </div>

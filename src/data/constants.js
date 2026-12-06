@@ -3,13 +3,19 @@
  */
 
 export const CATEGORIES = [
-  { id: 'FOOD', label: 'FOOD', emoji: '🍽️', color: '#E4E4E7' },
-  { id: 'CHAI', label: 'CHAI', emoji: '☕', color: '#D4D4D8' },
-  { id: 'CAB', label: 'CAB', emoji: '🚕', color: '#A1A1AA' },
-  { id: 'GROCERY', label: 'GROCERY', emoji: '🛒', color: '#F4F4F5' },
-  { id: 'TECH', label: 'TECH', emoji: '⚡', color: '#71717A' },
-  { id: 'RENT', label: 'RENT', emoji: '🏠', color: '#52525B' },
-  { id: 'SETTLED', label: 'SETTLED', emoji: '🤝', color: '#3F3F46' },
+  { id: 'FOOD', label: 'Food', emoji: '🍔', color: '#E4E4E7' },
+  { id: 'CHAI', label: 'Chai', emoji: '☕', color: '#D4D4D8' },
+  { id: 'SNACKS', label: 'Snacks', emoji: '🥟', color: '#E4E4E7' },
+  { id: 'CAB', label: 'Cab', emoji: '🚕', color: '#A1A1AA' },
+  { id: 'GROCERY', label: 'Groceries', emoji: '🛒', color: '#F4F4F5' },
+  { id: 'TRAVEL', label: 'Travel', emoji: '🚆', color: '#D4D4D8' },
+  { id: 'MOVIES', label: 'Movies', emoji: '🎬', color: '#A1A1AA' },
+  { id: 'SHOPPING', label: 'Shopping', emoji: '🛍️', color: '#E4E4E7' },
+  { id: 'TECH', label: 'Bills', emoji: '⚡', color: '#71717A' },
+  { id: 'RENT', label: 'Rent', emoji: '🏠', color: '#52525B' },
+  { id: 'HEALTH', label: 'Health', emoji: '💊', color: '#A1A1AA' },
+  { id: 'OTHER', label: 'Other', emoji: '✨', color: '#71717A' },
+  { id: 'SETTLED', label: 'Settled', emoji: '🤝', color: '#3F3F46' },
 ];
 
 export const AVATAR_GLYPHS = [
@@ -24,12 +30,12 @@ export const AVATAR_GLYPHS = [
 ];
 
 export const ACCENT_COLORS = [
-  '#F5F5F7',
+  '#FFFFFF',
   '#E4E4E7',
-  '#D4D4D8',
   '#A1A1AA',
+  '#22C55E',
+  '#EF4444',
   '#71717A',
-  '#52525B',
 ];
 
 export function getLocalTodayISO() {

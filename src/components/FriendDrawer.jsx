@@ -33,6 +33,7 @@ export function FriendDrawer({
   onSettleUp,
   onRespondSettlementRequest,
   onVerifyEntry,
+  onSettleMemberSplit,
   onRemoveFriend,
   onLogWithFriend,
   onEditExpense,
@@ -140,7 +141,11 @@ export function FriendDrawer({
                   ? `You owe ${friend.name}`
                   : 'Settled'}
             </p>
-            <p className="mt-1 font-mono-num text-3xl font-bold tracking-tight text-white">
+            <p
+              className={`mt-1 font-mono-num text-3xl font-bold tracking-tight ${
+                net > 0 ? 'text-[#4ADE80]' : net < 0 ? 'text-[#F87171]' : 'text-white'
+              }`}
+            >
               {net === 0 ? '₹0' : formatRupees(net, { signed: true })}
             </p>
 
@@ -288,6 +293,7 @@ export function FriendDrawer({
                   onEdit={onEditExpense}
                   onDelete={onDeleteExpense}
                   onVerifyEntry={onVerifyEntry}
+                  onSettleMemberSplit={onSettleMemberSplit}
                   onSelectFriend={() => {}}
                 />
               </div>
