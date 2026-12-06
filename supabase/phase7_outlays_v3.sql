@@ -32,7 +32,11 @@ begin
   end loop;
 end $$;
 
--- 2. Upgrade create_expense_with_splits to accept optional `p_note`
+-- 2. Drop legacy 13-arg overload to prevent PGRST203 ambiguity, then install 14-arg version with `p_note`
+drop function if exists public.create_expense_with_splits(
+  text, text, text, date, text, integer, text, boolean, uuid, boolean, uuid, jsonb, uuid
+);
+
 create or replace function public.create_expense_with_splits(
   p_title text,
   p_category text,
@@ -248,6 +252,13 @@ begin
 end;
 $$;
 
+revoke all on function public.create_expense_with_splits(
+  text, text, text, date, text, integer, text, boolean, uuid, boolean, uuid, jsonb, uuid, text
+) from public, anon;
+grant execute on function public.create_expense_with_splits(
+  text, text, text, date, text, integer, text, boolean, uuid, boolean, uuid, jsonb, uuid, text
+) to authenticated, service_role;
+
 -- 3. Atomic RPC to settle a single member's share inside a split expense
 create or replace function public.settle_split_member(
   p_expense_id uuid,
@@ -385,7 +396,8 @@ begin
 end;
 $$;
 
-grant execute on function public.settle_split_member(uuid, uuid, boolean, text, text) to authenticated;
+revoke all on function public.settle_split_member(uuid, uuid, boolean, text, text) from public, anon;
+grant execute on function public.settle_split_member(uuid, uuid, boolean, text, text) to authenticated, service_role;
 
 notify pgrst, 'reload schema';
 

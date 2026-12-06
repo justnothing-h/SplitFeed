@@ -8,7 +8,7 @@ export function NotificationToast({ toast, onDismiss }) {
   if (!toast) return null;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-3 z-50 flex justify-center px-3">
+    <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex justify-center px-3">
       <div className="pointer-events-auto animate-toast-pop flex w-full max-w-md items-center gap-3 rounded-2xl border border-white/15 bg-[#141518]/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md">
         <BellRing className="h-4 w-4 shrink-0 text-zinc-200" />
         <div className="min-w-0 flex-1">

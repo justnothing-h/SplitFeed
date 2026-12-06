@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { mapCloudDataToLedger, addCloudFriend } from './cloudAdapter.js';
+import {
+  mapCloudDataToLedger,
+  addCloudFriend,
+  buildSaveExpenseRpcPayload,
+} from './cloudAdapter.js';
 import { computeLedgerSummary } from '../engine/ledger.js';
 
 describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
@@ -152,5 +156,35 @@ describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
         accentColor: '#E4E4E7',
       })
     ).rejects.toThrow();
+  });
+
+  it('always includes p_note (null when blank) in RPC payload to prevent PGRST203 overload ambiguity', () => {
+    const baseSplit = {
+      id: 'exp-123',
+      title: 'Dinner',
+      note: '   ',
+      category: 'FOOD',
+      type: 'split',
+      date: '2026-12-06',
+      time: '09:00 PM',
+      totalPaise: 50000,
+      splitMode: 'equal',
+      paidBy: 'you',
+      splits: [
+        { memberId: 'you', amountPaise: 25000 },
+        { memberId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', amountPaise: 25000 },
+      ],
+    };
+
+    const blankNotePayload = buildSaveExpenseRpcPayload(baseSplit);
+    expect('p_note' in blankNotePayload).toBe(true);
+    expect(blankNotePayload.p_note).toBeNull();
+    expect(blankNotePayload.p_expense_id).toBeNull();
+
+    const withNotePayload = buildSaveExpenseRpcPayload({
+      ...baseSplit,
+      note: '  Birthday treat  ',
+    });
+    expect(withNotePayload.p_note).toBe('Birthday treat');
   });
 });

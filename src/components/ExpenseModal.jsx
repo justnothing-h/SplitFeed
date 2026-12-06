@@ -28,6 +28,7 @@ export function ExpenseModal({
   defaultFriendId = null,
   step: controlledStep,
   onStepChange,
+  isSaving = false,
 }) {
   const [internalStep, setInternalStep] = useState(1);
   const step = controlledStep ?? internalStep;
@@ -213,6 +214,7 @@ export function ExpenseModal({
 
   const handleSubmit = (e) => {
     e.preventDefault();
+    if (isSaving) return;
     if (step < 3) {
       if ((step === 1 && canProceedStep1) || (step === 2 && canProceedStep2)) {
         setStep(step + 1);
@@ -688,14 +690,16 @@ export function ExpenseModal({
 
               <button
                 type="submit"
-                disabled={!canSubmit}
+                disabled={!canSubmit || isSaving}
                 className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
               >
-                {editingExpense
-                  ? 'Save Changes'
-                  : isSolo
-                    ? `Add ${formatRupees(totalPaise)}`
-                    : `Split ${formatRupees(totalPaise)}`}
+                {isSaving
+                  ? 'Saving...'
+                  : editingExpense
+                    ? 'Save Changes'
+                    : isSolo
+                      ? `Add ${formatRupees(totalPaise)}`
+                      : `Split ${formatRupees(totalPaise)}`}
               </button>
             </>
           )}

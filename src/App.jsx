@@ -2060,6 +2060,7 @@ export default function App() {
         defaultFriendId={defaultModalFriendId}
         step={expenseModalStep}
         onStepChange={setExpenseModalStep}
+        isSaving={cloudSyncing}
       />
 
       <FriendDrawer

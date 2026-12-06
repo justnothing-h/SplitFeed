@@ -1,4 +1,4 @@
-const CACHE_NAME = 'outlays-pwa-v3';
+const CACHE_NAME = 'outlays-pwa-v4';
 const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

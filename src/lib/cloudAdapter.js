@@ -394,15 +394,14 @@ export async function removeCloudFriend(friendId) {
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export async function saveCloudExpense(expense) {
-  if (!supabase) throw new Error('Supabase not configured');
-
+export function buildSaveExpenseRpcPayload(expense) {
   const isEdit = Boolean(expense.id && UUID_REGEX.test(expense.id));
   const paidByIsYou = expense.paidBy === 'you';
   const recipientIsYou =
     expense.type === 'settlement' ? expense.recipientId === 'you' : null;
+  const trimmedNote = typeof expense.note === 'string' ? expense.note.trim() : '';
 
-  const rpcPayload = {
+  return {
     p_title: expense.title,
     p_category: expense.category,
     p_expense_type: expense.type,
@@ -421,13 +420,18 @@ export async function saveCloudExpense(expense) {
       amount_paise: s.amountPaise,
     })),
     p_expense_id: isEdit ? expense.id : null,
+    // Always pass p_note so PostgREST unambiguously selects the 14-arg overload even if a legacy 13-arg overload exists.
+    p_note: trimmedNote || null,
   };
-  if (expense.note) {
-    rpcPayload.p_note = expense.note;
-  }
+}
+
+export async function saveCloudExpense(expense) {
+  if (!supabase) throw new Error('Supabase not configured');
+
+  const rpcPayload = buildSaveExpenseRpcPayload(expense);
 
   let { data, error } = await supabase.rpc('create_expense_with_splits', rpcPayload);
-  if (error && rpcPayload.p_note !== undefined && isSchemaMissingError(error)) {
+  if (error && isSchemaMissingError(error)) {
     const { p_note: _ignored, ...legacyPayload } = rpcPayload;
     const fallback = await supabase.rpc('create_expense_with_splits', legacyPayload);
     data = fallback.data;
