@@ -28,6 +28,7 @@ import {
   canVerifyEntry,
   canCancelPendingEntry,
   getEntryMutationPermissions,
+  hasMemberVerifiedShare,
 } from '../engine/immutableLedger.js';
 
 function CategoryGlyph({ category, isSettlement }) {
@@ -261,10 +262,22 @@ export function FeedCard({
               {(expense.splits || []).map((split) => {
                 const isMe = split.memberId === 'you';
                 const member = isMe
-                  ? { name: 'You', id: 'you' }
+                  ? { name: 'You', id: 'you', isShadow: false }
                   : friendsMap[split.memberId] || { name: 'Friend', id: split.memberId };
                 const isMemberPayer = split.memberId === expense.paidBy;
                 const memberSettled = Boolean(split.isSettled);
+                const hasVerifiedShare = hasMemberVerifiedShare(
+                  expense,
+                  split.memberId,
+                  Boolean(member?.isShadow)
+                );
+                const awaitingIds = Array.isArray(expense.awaitingPartyIds)
+                  ? expense.awaitingPartyIds
+                  : [];
+                const isAwaitingMember =
+                  !hasVerifiedShare &&
+                  !isRejectedOrVoided &&
+                  (awaitingIds.includes(split.memberId) || isPending);
                 const canSettleThisMember =
                   !isPending &&
                   !isRejectedOrVoided &&
@@ -280,6 +293,21 @@ export function FeedCard({
                     className="flex items-center justify-between gap-2 rounded-xl bg-black/30 px-2.5 py-1.5"
                   >
                     <div className="flex min-w-0 items-center gap-2">
+                      {hasVerifiedShare ? (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]"
+                          strokeWidth={2.75}
+                          aria-label="Verified share"
+                          title="Verified share"
+                        />
+                      ) : isAwaitingMember ? (
+                        <Clock
+                          className="h-3 w-3 shrink-0 text-amber-300/80"
+                          aria-label="Awaiting verification"
+                          title="Awaiting verification"
+                        />
+                      ) : null}
+
                       {!isMe ? (
                         <button
                           type="button"

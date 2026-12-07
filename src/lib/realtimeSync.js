@@ -128,9 +128,39 @@ export async function requestBrowserNotificationPermission() {
 export function dispatchBrowserNotification(title, body) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (window.Notification.permission !== 'granted') return;
+
+  // Android Chrome requires ServiceWorkerRegistration.showNotification (new Notification throws TypeError)
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    navigator.serviceWorker.ready
+      .then((reg) => {
+        if (reg?.showNotification) {
+          return reg.showNotification(title, {
+            body,
+            icon: '/icon-192.png',
+            badge: '/icon-192.png',
+            tag: 'outlays-live-alert',
+          });
+        }
+        return undefined;
+      })
+      .catch(() => {
+        try {
+          new window.Notification(title, {
+            body,
+            icon: '/icon-192.png',
+            tag: 'outlays-live-alert',
+          });
+        } catch {
+          // Ignore unsupported contexts
+        }
+      });
+    return;
+  }
+
   try {
     new window.Notification(title, {
       body,
+      icon: '/icon-192.png',
       tag: 'outlays-live-alert',
     });
   } catch {

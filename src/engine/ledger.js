@@ -66,19 +66,31 @@ export function paiseToInputString(paise) {
 /**
  * Deterministic remainder-safe equal split.
  * Splits totalPaise across participantIds so sum(shares) === totalPaise strictly.
- * Remainder paise (0..n-1) are distributed +1 paisa to the first participants in order.
+ * Whole-rupee totals (>= ₹1 per person) divide cleanly in whole rupees with leftover ₹1
+ * allocated to the last participants (e.g. ₹100 / 3 -> ₹33, ₹33, ₹34).
  */
 export function splitEquallyPaise(totalPaise, participantIds) {
   const safeTotal = Math.max(0, Math.round(totalPaise));
   if (!participantIds || participantIds.length === 0) return [];
 
   const n = participantIds.length;
+  if (safeTotal % 100 === 0 && safeTotal >= n * 100) {
+    const totalRupees = safeTotal / 100;
+    const baseRupees = Math.floor(totalRupees / n);
+    const remainderRupees = totalRupees % n;
+
+    return participantIds.map((memberId, idx) => ({
+      memberId,
+      amountPaise: (baseRupees + (idx >= n - remainderRupees ? 1 : 0)) * 100,
+    }));
+  }
+
   const base = Math.floor(safeTotal / n);
   const remainder = safeTotal % n;
 
   return participantIds.map((memberId, idx) => ({
     memberId,
-    amountPaise: base + (idx < remainder ? 1 : 0),
+    amountPaise: base + (idx >= n - remainder ? 1 : 0),
   }));
 }
 

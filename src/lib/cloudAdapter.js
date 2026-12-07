@@ -180,12 +180,8 @@ export async function searchRegisteredUsers(query = '') {
 export async function completeOnboardingProfile(userId, fields) {
   if (!supabase) throw new Error('Supabase not configured');
 
-  const upsertBody = {
-    id: userId,
+  const mutableFields = {
     display_name: fields.displayName.trim(),
-    handle:
-      fields.handle.trim() ||
-      `@${fields.displayName.trim().toLowerCase().replace(/\s+/g, '')}`,
     phone: fields.phone?.trim() || null,
     email: fields.email?.trim() || null,
     avatar_id: fields.avatarId,
@@ -193,17 +189,33 @@ export async function completeOnboardingProfile(userId, fields) {
     onboarded: true,
   };
   if (fields.avatarUrl !== undefined) {
-    upsertBody.avatar_url = fields.avatarUrl || null;
+    mutableFields.avatar_url = fields.avatarUrl || null;
   }
   if (fields.upiId !== undefined) {
-    upsertBody.upi_id = fields.upiId?.trim() || null;
+    mutableFields.upi_id = fields.upiId?.trim() || null;
   }
 
-  const { data: updated, error: updateErr } = await supabase
-    .from('profiles')
-    .upsert(upsertBody)
-    .select('*')
-    .single();
+  let query;
+  if (fields.isProfileUpdate) {
+    // Preserve immutable username (@handle) on existing profiles
+    query = supabase
+      .from('profiles')
+      .update(mutableFields)
+      .eq('id', userId)
+      .select('*')
+      .single();
+  } else {
+    const upsertBody = {
+      id: userId,
+      ...mutableFields,
+      handle:
+        fields.handle.trim() ||
+        `@${fields.displayName.trim().toLowerCase().replace(/\s+/g, '')}`,
+    };
+    query = supabase.from('profiles').upsert(upsertBody).select('*').single();
+  }
+
+  const { data: updated, error: updateErr } = await query;
 
   if (updateErr) {
     if (updateErr.code === '23505') {

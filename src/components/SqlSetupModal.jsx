@@ -5,6 +5,7 @@ import phase3Sql from '../../supabase/phase3_realtime_audit.sql?raw';
 import phase5Sql from '../../supabase/phase5_two_step_settlement.sql?raw';
 import phase6Sql from '../../supabase/phase6_immutable_outlays.sql?raw';
 import phase7Sql from '../../supabase/phase7_outlays_v3.sql?raw';
+import phase8Sql from '../../supabase/phase8_push_and_settlement_sync.sql?raw';
 
 /**
  * Shown in Outlays if Supabase tables or RPCs haven't been created yet.
@@ -28,26 +29,30 @@ export function SqlSetupModal({
   if (!isOpen) return null;
 
   const activeSql =
-    activeSqlTab === 'phase7'
-      ? phase7Sql
-      : activeSqlTab === 'phase6'
-        ? phase6Sql
-        : activeSqlTab === 'phase5'
-          ? phase5Sql
-          : activeSqlTab === 'phase3'
-            ? phase3Sql
-            : schemaSql;
+    activeSqlTab === 'phase8'
+      ? phase8Sql
+      : activeSqlTab === 'phase7'
+        ? phase7Sql
+        : activeSqlTab === 'phase6'
+          ? phase6Sql
+          : activeSqlTab === 'phase5'
+            ? phase5Sql
+            : activeSqlTab === 'phase3'
+              ? phase3Sql
+              : schemaSql;
 
   const activeFilename =
-    activeSqlTab === 'phase7'
-      ? 'supabase/phase7_outlays_v3.sql'
-      : activeSqlTab === 'phase6'
-        ? 'supabase/phase6_immutable_outlays.sql'
-        : activeSqlTab === 'phase5'
-          ? 'supabase/phase5_two_step_settlement.sql'
-          : activeSqlTab === 'phase3'
-            ? 'supabase/phase3_realtime_audit.sql'
-            : 'supabase/schema.sql';
+    activeSqlTab === 'phase8'
+      ? 'supabase/phase8_push_and_settlement_sync.sql'
+      : activeSqlTab === 'phase7'
+        ? 'supabase/phase7_outlays_v3.sql'
+        : activeSqlTab === 'phase6'
+          ? 'supabase/phase6_immutable_outlays.sql'
+          : activeSqlTab === 'phase5'
+            ? 'supabase/phase5_two_step_settlement.sql'
+            : activeSqlTab === 'phase3'
+              ? 'supabase/phase3_realtime_audit.sql'
+              : 'supabase/schema.sql';
 
   const handleCopy = async () => {
     try {
@@ -81,8 +86,9 @@ export function SqlSetupModal({
           </button>
         </div>
 
-        <div className="mt-3 grid grid-cols-5 gap-1 rounded-xl bg-black p-1">
+        <div className="mt-3 grid grid-cols-6 gap-1 rounded-xl bg-black p-1">
           {[
+            { id: 'phase8', label: 'Push' },
             { id: 'phase7', label: 'Splits' },
             { id: 'phase6', label: 'Lock' },
             { id: 'phase5', label: '2-Step' },

@@ -10,6 +10,8 @@ import {
   canVerifyEntry,
   canCancelPendingEntry,
   getEntryMutationPermissions,
+  hasMemberVerifiedShare,
+  reconcileSettledSplitsForFriend,
 } from './immutableLedger.js';
 
 describe('Outlays Immutable Mutual Verification Engine', () => {
@@ -187,5 +189,56 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
     expect(digest1).toMatch(/^OL-[0-9A-F]{16}$/);
     expect(digestSameReordered).toBe(digest1);
     expect(digestTampered).not.toBe(digest1);
+  });
+
+  it('tracks per-person share verification ticks accurately', () => {
+    const partialVerified = {
+      type: 'split',
+      verificationStatus: ENTRY_VERIFICATION.PENDING,
+      verifiedByPartyIds: ['you', 'f1'],
+      awaitingPartyIds: ['f2'],
+    };
+    expect(hasMemberVerifiedShare(partialVerified, 'you')).toBe(true);
+    expect(hasMemberVerifiedShare(partialVerified, 'f1')).toBe(true);
+    expect(hasMemberVerifiedShare(partialVerified, 'f2')).toBe(false);
+    expect(hasMemberVerifiedShare(partialVerified, 'shadow1', true)).toBe(false);
+  });
+
+  it('marks original split logs settled when bilateral friend settlement squares up balances', () => {
+    const origSplit = {
+      id: 'exp-10',
+      type: 'split',
+      title: 'Pizza',
+      paidBy: 'you',
+      totalPaise: 10000,
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      createdAt: 1000,
+      splits: [
+        { memberId: 'you', amountPaise: 5000, isSettled: false },
+        { memberId: 'f1', amountPaise: 5000, isSettled: false },
+      ],
+      auditLogs: [],
+    };
+    const settlement = {
+      id: 'settle-10',
+      type: 'settlement',
+      paidBy: 'f1',
+      recipientId: 'you',
+      totalPaise: 5000,
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      createdAt: 2000,
+      splits: [],
+    };
+    const updated = reconcileSettledSplitsForFriend({
+      expenses: [settlement, origSplit],
+      friendId: 'f1',
+      payerActor: 'f1',
+      recipientActor: 'you',
+      amountPaise: 5000,
+      summaryText: 'Settled ₹50 (UPI)',
+    });
+    const reconciledOrig = updated.find((e) => e.id === 'exp-10');
+    expect(isExpenseFullySettled(reconciledOrig)).toBe(true);
+    expect(reconciledOrig.auditLogs.length).toBe(1);
   });
 });

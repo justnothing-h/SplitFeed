@@ -1,5 +1,15 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Sparkles, Check, AlertCircle, X, ImagePlus, RotateCcw } from 'lucide-react';
+import {
+  Sparkles,
+  Check,
+  AlertCircle,
+  X,
+  ImagePlus,
+  RotateCcw,
+  Lock,
+  LogOut,
+  BellRing,
+} from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { AVATAR_GLYPHS as FUNKY_AVATARS, ACCENT_COLORS } from '../data/constants.js';
 import { checkHandleAvailable } from '../lib/cloudAdapter.js';
@@ -24,7 +34,12 @@ export function OnboardingModal({
   initialAccentColor = '#CCFF00',
   isEditing = false,
   isCloudActive = true,
+  pushSubscribed = false,
+  pushSupportState = 'supported',
+  onEnablePush = null,
+  onSendTestPush = null,
   onClose = null,
+  onSignOut = null,
   onComplete,
 }) {
   const fileInputRef = useRef(null);
@@ -44,7 +59,7 @@ export function OnboardingModal({
   const [handleState, setHandleState] = useState('idle'); // 'idle' | 'checking' | 'available' | 'taken'
 
   useEffect(() => {
-    if (!isCloudActive) {
+    if (!isCloudActive || isEditing) {
       setHandleState('idle');
       return;
     }
@@ -87,17 +102,20 @@ export function OnboardingModal({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!displayName.trim() || handleState === 'taken') return;
+    if (!displayName.trim() || (!isEditing && handleState === 'taken')) return;
     setSaving(true);
     setError('');
     try {
-      const normalizedHandle = handle.trim().startsWith('@')
-        ? handle.trim().toLowerCase()
-        : `@${(handle.trim() || displayName.trim()).toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
+      const normalizedHandle = isEditing
+        ? initialHandle || handle.trim()
+        : handle.trim().startsWith('@')
+          ? handle.trim().toLowerCase()
+          : `@${(handle.trim() || displayName.trim()).toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
 
       await onComplete({
         displayName: displayName.trim(),
         handle: normalizedHandle,
+        isProfileUpdate: isEditing,
         phone: phone.trim() || null,
         upiId: upiId.trim() || null,
         email: initialEmail || null,
@@ -121,10 +139,10 @@ export function OnboardingModal({
         <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
             <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-              {isEditing ? 'ACCOUNT' : 'IDENTITY SETUP'}
+              {isEditing ? 'ACCOUNT DETAILS' : 'IDENTITY SETUP'}
             </span>
             <h2 className="font-display text-lg font-bold text-white">
-              {isEditing ? 'Edit Profile' : 'Setup Your Profile'}
+              {isEditing ? 'Profile' : 'Setup Your Profile'}
             </h2>
           </div>
           {isEditing && onClose ? (
@@ -224,33 +242,62 @@ export function OnboardingModal({
             <div>
               <div className="mb-1 flex items-center justify-between">
                 <label className="font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                  UNIQUE @HANDLE *
+                  {isEditing ? 'USERNAME (@HANDLE)' : 'UNIQUE @HANDLE *'}
                 </label>
-                {handleState === 'available' && (
-                  <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#A3E635]">
-                    <Check className="h-2.5 w-2.5" /> FREE
+                {isEditing ? (
+                  <span className="inline-flex items-center gap-1 font-mono-num text-[9.5px] font-semibold text-zinc-500">
+                    <Lock className="h-2.5 w-2.5" /> UNEDITABLE
                   </span>
-                )}
-                {handleState === 'taken' && (
-                  <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#EF4444]">
-                    <AlertCircle className="h-2.5 w-2.5" /> TAKEN
-                  </span>
+                ) : (
+                  <>
+                    {handleState === 'available' && (
+                      <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#A3E635]">
+                        <Check className="h-2.5 w-2.5" /> FREE
+                      </span>
+                    )}
+                    {handleState === 'taken' && (
+                      <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#EF4444]">
+                        <AlertCircle className="h-2.5 w-2.5" /> TAKEN
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               <input
                 type="text"
                 placeholder="@kartavya"
-                value={handle}
-                onChange={(e) => setHandle(e.target.value)}
+                value={isEditing ? initialHandle || handle : handle}
+                onChange={(e) => {
+                  if (!isEditing) setHandle(e.target.value);
+                }}
+                readOnly={isEditing}
+                disabled={isEditing}
                 required
-                className={`w-full rounded-xl border bg-[#141518] px-3 py-2 font-mono-num text-xs text-white focus:outline-none ${
-                  handleState === 'taken'
-                    ? 'border-[#EF4444]'
-                    : 'border-white/[0.08] focus:border-white/30'
+                className={`w-full rounded-xl border bg-[#141518] px-3 py-2 font-mono-num text-xs focus:outline-none ${
+                  isEditing
+                    ? 'cursor-not-allowed border-white/[0.06] text-zinc-400 opacity-85'
+                    : handleState === 'taken'
+                      ? 'border-[#EF4444] text-white'
+                      : 'border-white/[0.08] text-white focus:border-white/30'
                 }`}
               />
             </div>
           </div>
+
+          {isEditing && initialEmail && (
+            <div>
+              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
+                EMAIL
+              </label>
+              <input
+                type="email"
+                value={initialEmail}
+                readOnly
+                disabled
+                className="w-full cursor-not-allowed rounded-xl border border-white/[0.06] bg-[#141518] px-3 py-2 font-mono-num text-xs text-zinc-400 opacity-85 focus:outline-none"
+              />
+            </div>
+          )}
 
           {isCloudActive && (
             <div>
@@ -325,6 +372,43 @@ export function OnboardingModal({
             </div>
           </div>
 
+          {isEditing && isCloudActive && onEnablePush && (
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#141518] px-3.5 py-2.5">
+              <div className="min-w-0">
+                <p className="flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
+                  <BellRing className="h-3 w-3" />
+                  <span>DEVICE PUSH NOTIFICATIONS</span>
+                </p>
+                <p className="mt-0.5 text-xs text-zinc-300">
+                  {pushSupportState === 'ios-install-required'
+                    ? 'Add Outlays to iPhone Home Screen to enable'
+                    : pushSupportState === 'denied'
+                      ? 'Blocked in browser settings'
+                      : pushSubscribed
+                        ? 'Active on this device'
+                        : 'Get expense & settle alerts on your phone'}
+                </p>
+              </div>
+              {pushSupportState === 'denied' || pushSupportState === 'ios-install-required' ? null : pushSubscribed && onSendTestPush ? (
+                <button
+                  type="button"
+                  onClick={onSendTestPush}
+                  className="shrink-0 rounded-full border border-[#4ADE80]/35 bg-[#4ADE80]/10 px-3 py-1 font-mono-num text-[10.5px] font-semibold text-[#4ADE80] hover:bg-[#4ADE80]/20"
+                >
+                  TEST
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onEnablePush}
+                  className="shrink-0 rounded-full bg-white px-3 py-1 font-mono-num text-[10.5px] font-bold text-black hover:opacity-90"
+                >
+                  ENABLE
+                </button>
+              )}
+            </div>
+          )}
+
           {error && (
             <p className="rounded-xl border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2 text-xs text-[#EF4444]">
               {error}
@@ -333,11 +417,30 @@ export function OnboardingModal({
 
           <button
             type="submit"
-            disabled={saving || uploadingPhoto || !displayName.trim() || handleState === 'taken'}
+            disabled={
+              saving ||
+              uploadingPhoto ||
+              !displayName.trim() ||
+              (!isEditing && handleState === 'taken')
+            }
             className="brutal-btn w-full rounded-xl bg-white py-3 font-display text-sm font-bold text-black disabled:opacity-50"
           >
             {saving ? 'Saving...' : isEditing ? 'Save Profile' : 'Enter Outlays'}
           </button>
+
+          {isEditing && onSignOut && (
+            <button
+              type="button"
+              onClick={() => {
+                onClose?.();
+                onSignOut();
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-500/30 bg-red-500/10 py-2.5 font-display text-sm font-semibold text-[#F87171] transition-colors hover:bg-red-500/20"
+            >
+              <LogOut className="h-4 w-4" />
+              <span>Log out</span>
+            </button>
+          )}
         </form>
       </div>
     </div>

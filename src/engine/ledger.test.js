@@ -27,15 +27,29 @@ describe('SplitFeed Integer Paise Engine', () => {
     expect(formatRupees(0)).toBe('₹0');
   });
 
-  it('distributes deterministic remainder paise on odd equal splits (₹100 / 3)', () => {
+  it('distributes whole-rupee remainder cleanly on equal splits (₹100 / 3 -> 33, 33, 34)', () => {
     const splits = splitEquallyPaise(10000, ['you', 'ashwani', 'vikash']);
     expect(splits).toEqual([
-      { memberId: 'you', amountPaise: 3334 },
-      { memberId: 'ashwani', amountPaise: 3333 },
-      { memberId: 'vikash', amountPaise: 3333 },
+      { memberId: 'you', amountPaise: 3300 },
+      { memberId: 'ashwani', amountPaise: 3300 },
+      { memberId: 'vikash', amountPaise: 3400 },
     ]);
     const total = splits.reduce((acc, s) => acc + s.amountPaise, 0);
     expect(total).toBe(10000);
+
+    const small = splitEquallyPaise(1000, ['you', 'ashwani', 'vikash']);
+    expect(small).toEqual([
+      { memberId: 'you', amountPaise: 300 },
+      { memberId: 'ashwani', amountPaise: 300 },
+      { memberId: 'vikash', amountPaise: 400 },
+    ]);
+
+    const fractional = splitEquallyPaise(10001, ['you', 'ashwani', 'vikash']);
+    expect(fractional).toEqual([
+      { memberId: 'you', amountPaise: 3333 },
+      { memberId: 'ashwani', amountPaise: 3334 },
+      { memberId: 'vikash', amountPaise: 3334 },
+    ]);
   });
 
   it('splits by percentage using Hamilton largest-remainder method with exact sum', () => {

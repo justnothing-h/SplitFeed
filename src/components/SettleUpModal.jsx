@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   X,
   Smartphone,
@@ -6,6 +6,7 @@ import {
   ArrowRight,
   Check,
   ExternalLink,
+  AlertCircle,
 } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { UpiQrCard } from './UpiQrCard.jsx';
@@ -78,9 +79,15 @@ export function SettleUpModal({
   const [includeAmountInQr, setIncludeAmountInQr] = useState(true);
   const [cashConfirmed, setCashConfirmed] = useState(false);
   const [txRef, setTxRef] = useState('');
+  const [handoffNotice, setHandoffNotice] = useState('');
+  const handoffMonitorRef = useRef(null);
 
   useEffect(() => {
-    if (!isOpen || !friend) return;
+    if (!isOpen || !friend) {
+      handoffMonitorRef.current?.();
+      handoffMonitorRef.current = null;
+      return;
+    }
     setAmountMode('full');
     setAmountInput(paiseToInputString(absNetPaise));
     setMethod('upi');
@@ -93,7 +100,12 @@ export function SettleUpModal({
     setShowAppPrompt(false);
     setIncludeAmountInQr(true);
     setCashConfirmed(false);
+    setHandoffNotice('');
     setTxRef(generateTransactionRef('OL'));
+    return () => {
+      handoffMonitorRef.current?.();
+      handoffMonitorRef.current = null;
+    };
   }, [isOpen, friend, user?.upiId, absNetPaise, youOweFriend]);
 
   const settlePaise =
@@ -170,19 +182,42 @@ export function SettleUpModal({
   };
 
   const handleChooseUpiApp = (appId) => {
-    if (!selectedUri) return;
-    const handoffUri = buildUpiAppHandoffUri(selectedUri, appId);
-    initiateUpiHandoff({
-      upiUri: selectedUri,
+    const standardUri = dynamicUri || selectedUri || staticUri;
+    if (!standardUri) {
+      setHandoffNotice('Enter a valid UPI ID and positive amount first.');
+      return;
+    }
+    setHandoffNotice('');
+    handoffMonitorRef.current?.();
+
+    const handoffUri = buildUpiAppHandoffUri(appId, standardUri);
+    const res = initiateUpiHandoff({
       appId,
-      onOpenUrl: (url) => {
+      standardUri,
+      onOpenUri: (url) => {
         try {
-          window.location.href = url;
+          const anchor = document.createElement('a');
+          anchor.href = url;
+          anchor.style.display = 'none';
+          document.body.appendChild(anchor);
+          anchor.click();
+          document.body.removeChild(anchor);
         } catch {
-          // Safe fallback if browser blocks custom URI scheme on desktop
+          try {
+            window.location.assign(url);
+          } catch {
+            // Safe fallback if browser blocks custom URI scheme on desktop
+          }
         }
       },
+      onUnavailable: ({ reason }) => {
+        setHandoffNotice(
+          reason ||
+            'Could not open that UPI app on this device. Try Any UPI App, or Save QR / Copy UPI ID.'
+        );
+      },
     });
+    handoffMonitorRef.current = res.cancelMonitor || null;
     if (handoffUri) {
       persistUpi(upiId);
     }
@@ -378,6 +413,7 @@ export function SettleUpModal({
 
               {!showAppPrompt ? (
                 <UpiQrCard
+                  upiId={upiId.trim()}
                   dynamicUri={dynamicUri}
                   staticUri={staticUri}
                   settlePaise={settlePaise}
@@ -391,25 +427,41 @@ export function SettleUpModal({
                     <span className="text-sm font-semibold text-white">Open UPI App</span>
                     <button
                       type="button"
-                      onClick={() => setShowAppPrompt(false)}
+                      onClick={() => {
+                        setShowAppPrompt(false);
+                        setHandoffNotice('');
+                      }}
                       className="text-xs text-zinc-400 hover:text-white"
                     >
-                      Back
+                      Show QR
                     </button>
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    {SUPPORTED_UPI_APPS.map((app) => (
-                      <button
-                        key={app.id}
-                        type="button"
-                        onClick={() => handleChooseUpiApp(app.id)}
-                        className="flex items-center justify-between rounded-xl border border-white/15 bg-black px-3.5 py-2.5 text-sm font-medium text-white hover:border-white"
-                      >
-                        <span>{app.label}</span>
-                        <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
-                      </button>
-                    ))}
+                    {SUPPORTED_UPI_APPS.map((app) => {
+                      const appHref = buildUpiAppHandoffUri(
+                        app.id,
+                        dynamicUri || selectedUri || staticUri
+                      );
+                      return (
+                        <button
+                          key={app.id}
+                          type="button"
+                          disabled={!appHref}
+                          onClick={() => handleChooseUpiApp(app.id)}
+                          className="flex items-center justify-between rounded-xl border border-white/15 bg-black px-3.5 py-2.5 text-sm font-medium text-white hover:border-white disabled:opacity-40"
+                        >
+                          <span>{app.label}</span>
+                          <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                        </button>
+                      );
+                    })}
                   </div>
+                  {handoffNotice && (
+                    <div className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-xs text-amber-200">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{handoffNotice}</span>
+                    </div>
+                  )}
                   <button
                     type="button"
                     onClick={handleConfirmAfterUpi}

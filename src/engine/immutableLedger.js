@@ -109,6 +109,138 @@ export function computeEntryIntegrityHash(entry) {
 }
 
 /**
+ * True when a specific split participant has verified their share on the entry.
+ */
+export function hasMemberVerifiedShare(expense, memberId, isShadow = false) {
+  if (!expense || !memberId) return false;
+  const status = getEntryVerificationStatus(expense);
+  if (status === ENTRY_VERIFICATION.REJECTED || status === ENTRY_VERIFICATION.VOIDED) {
+    return false;
+  }
+  const verifiedIds = Array.isArray(expense.verifiedByPartyIds)
+    ? expense.verifiedByPartyIds
+    : [];
+  if (verifiedIds.includes(memberId)) return true;
+
+  const awaitingIds = Array.isArray(expense.awaitingPartyIds)
+    ? expense.awaitingPartyIds
+    : [];
+  if (awaitingIds.includes(memberId)) return false;
+
+  if (status === ENTRY_VERIFICATION.VERIFIED && !isShadow) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Reconcile original split expenses after an overall friend settlement so settled shares
+ * on the original logs are marked settled (`isSettled: true`) and annotated in auditLogs.
+ * Should be called with the updated `expenses` array INCLUDING the new settlement entry.
+ */
+export function reconcileSettledSplitsForFriend({
+  expenses,
+  friendId,
+  payerActor,
+  recipientActor,
+  amountPaise,
+  summaryText = '',
+  settledAt = Date.now(),
+}) {
+  if (!Array.isArray(expenses) || !friendId || !amountPaise) return expenses || [];
+
+  // Compute post-settlement net balance between 'you' and friendId across verified entries
+  let netBetweenYouAndFriend = 0;
+  for (const exp of expenses) {
+    if (!countsTowardBalance(exp)) continue;
+    if (exp.type === 'settlement') {
+      if (exp.paidBy === 'you' && exp.recipientId === friendId) {
+        netBetweenYouAndFriend += exp.totalPaise || 0;
+      } else if (exp.paidBy === friendId && exp.recipientId === 'you') {
+        netBetweenYouAndFriend -= exp.totalPaise || 0;
+      }
+      continue;
+    }
+    if (exp.type !== 'split') continue;
+    const splits = exp.splits || [];
+    if (exp.paidBy === 'you') {
+      const fs = splits.find((s) => s.memberId === friendId);
+      if (fs) netBetweenYouAndFriend += fs.amountPaise || 0;
+    } else if (exp.paidBy === friendId) {
+      const ys = splits.find((s) => s.memberId === 'you');
+      if (ys) netBetweenYouAndFriend -= ys.amountPaise || 0;
+    }
+  }
+
+  const fullySquaredUp = netBetweenYouAndFriend === 0;
+  const targetDebtor = payerActor; // 'you' or friendId
+  const targetCreditor = recipientActor; // friendId or 'you'
+
+  // Sort chronological order (oldest first) for partial FIFO reconciliation
+  const sortedIds = [...expenses]
+    .filter((e) => e.type === 'split' && countsTowardBalance(e))
+    .sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0))
+    .map((e) => e.id);
+
+  let remaining = amountPaise;
+  const settledExpenseUpdates = new Map();
+
+  for (const expId of sortedIds) {
+    const exp = expenses.find((e) => e.id === expId);
+    if (!exp) continue;
+
+    let changed = false;
+    const nextSplits = (exp.splits || []).map((s) => {
+      if (s.isSettled || (s.amountPaise || 0) <= 0) return s;
+
+      const isBilateralMatch =
+        (exp.paidBy === 'you' && s.memberId === friendId) ||
+        (exp.paidBy === friendId && s.memberId === 'you');
+      if (!isBilateralMatch) return s;
+
+      if (fullySquaredUp) {
+        changed = true;
+        return { ...s, isSettled: true, settledAt };
+      }
+
+      const isDirectionalMatch =
+        exp.paidBy === targetCreditor && s.memberId === targetDebtor;
+      if (isDirectionalMatch && s.amountPaise <= remaining) {
+        remaining -= s.amountPaise;
+        changed = true;
+        return { ...s, isSettled: true, settledAt };
+      }
+      return s;
+    });
+
+    if (changed) {
+      const nextAuditLogs = summaryText
+        ? [
+            ...(exp.auditLogs || []),
+            {
+              id: `aud-settle-${settledAt}-${exp.id}`,
+              action: 'settled',
+              actorName: targetDebtor === 'you' ? 'You' : 'Friend',
+              summaryText,
+              newTotalPaise: amountPaise,
+              createdAt: settledAt,
+            },
+          ]
+        : exp.auditLogs || [];
+
+      settledExpenseUpdates.set(exp.id, {
+        ...exp,
+        splits: nextSplits,
+        auditLogs: nextAuditLogs,
+      });
+    }
+  }
+
+  if (settledExpenseUpdates.size === 0) return expenses;
+  return expenses.map((exp) => settledExpenseUpdates.get(exp.id) || exp);
+}
+
+/**
  * Derive verification state for any expense or settlement entry.
  * Legacy/solo entries without an explicit verificationStatus default to VERIFIED.
  */

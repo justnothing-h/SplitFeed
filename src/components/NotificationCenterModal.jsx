@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, CheckCheck, X } from 'lucide-react';
+import { Bell, BellRing, CheckCheck, X } from 'lucide-react';
 import { formatRupees } from '../engine/ledger.js';
 
 /**
@@ -13,7 +13,10 @@ export function NotificationCenterModal({
   onMarkAllRead,
   onMarkOneRead,
   browserPermission,
+  pushSupportState = 'supported',
+  pushSubscribed = false,
   onEnableBrowserAlerts,
+  onSendTestPush = null,
 }) {
   if (!isOpen) return null;
 
@@ -37,13 +40,27 @@ export function NotificationCenterModal({
           </h2>
 
           <div className="flex items-center gap-2">
-            {browserPermission === 'default' && (
+            {pushSupportState !== 'ios-install-required' &&
+              browserPermission !== 'denied' &&
+              browserPermission !== 'unsupported' &&
+              !pushSubscribed && (
+                <button
+                  type="button"
+                  onClick={onEnableBrowserAlerts}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-medium text-white hover:bg-white/[0.12]"
+                >
+                  <BellRing className="h-3 w-3" />
+                  <span>Enable push</span>
+                </button>
+              )}
+            {pushSubscribed && onSendTestPush && (
               <button
                 type="button"
-                onClick={onEnableBrowserAlerts}
-                className="rounded-full border border-white/15 bg-white/[0.06] px-3 py-1 text-xs font-medium text-white hover:bg-white/[0.12]"
+                onClick={onSendTestPush}
+                className="inline-flex items-center gap-1 rounded-full border border-[#4ADE80]/30 bg-[#4ADE80]/10 px-3 py-1 text-xs font-medium text-[#4ADE80] hover:bg-[#4ADE80]/20"
               >
-                Enable alerts
+                <BellRing className="h-3 w-3" />
+                <span>Test push</span>
               </button>
             )}
             {unreadCount > 0 && (
@@ -68,6 +85,16 @@ export function NotificationCenterModal({
         </div>
 
         <div className="flex-1 space-y-2 overflow-y-auto p-4">
+          {pushSupportState === 'ios-install-required' && (
+            <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 px-3.5 py-2.5 text-xs text-amber-200">
+              On iPhone/iPad: tap <strong>Share → Add to Home Screen</strong>, then open Outlays from your Home Screen to receive push notifications.
+            </div>
+          )}
+          {browserPermission === 'denied' && (
+            <div className="rounded-2xl border border-white/10 bg-[#141518] px-3.5 py-2.5 text-xs text-zinc-400">
+              Device notifications are blocked in browser settings for outlays.in.
+            </div>
+          )}
           {notifications.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 p-10 text-center">
               <Bell className="mx-auto h-6 w-6 text-zinc-600" />

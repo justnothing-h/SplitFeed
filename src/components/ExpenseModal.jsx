@@ -49,6 +49,29 @@ export function ExpenseModal({
   const [splitMode, setSplitMode] = useState('equal'); // 'equal' | 'exact' | 'percent'
   const [exactInputs, setExactInputs] = useState({});
   const [percentInputs, setPercentInputs] = useState({});
+  const [mobileModalMaxHeight, setMobileModalMaxHeight] = useState(null);
+
+  useEffect(() => {
+    if (!isOpen || typeof window === 'undefined') return undefined;
+    const updateViewportCap = () => {
+      if (window.innerWidth >= 640) {
+        setMobileModalMaxHeight(null);
+        return;
+      }
+      const vvHeight = window.visualViewport?.height || window.innerHeight;
+      // Reserve ample space at the bottom for the software keyboard while anchored at the top
+      const capped = Math.max(260, Math.min(Math.round(window.innerHeight * 0.62), Math.round(vvHeight - 20)));
+      setMobileModalMaxHeight(capped);
+    };
+    updateViewportCap();
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', updateViewportCap);
+    window.addEventListener('resize', updateViewportCap);
+    return () => {
+      vv?.removeEventListener('resize', updateViewportCap);
+      window.removeEventListener('resize', updateViewportCap);
+    };
+  }, [isOpen]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -250,8 +273,11 @@ export function ExpenseModal({
   const activeCategoryMeta = selectableCategories.find((c) => c.id === category) || selectableCategories[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/85 backdrop-blur-sm sm:items-center sm:p-4">
-      <div className="safe-bottom animate-sheet-up flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-[26px] border border-white/10 bg-[#0A0A0D] shadow-2xl sm:rounded-[26px]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/85 px-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm sm:items-center sm:p-4">
+      <div
+        style={mobileModalMaxHeight ? { maxHeight: `${mobileModalMaxHeight}px` } : undefined}
+        className="flex max-h-[62dvh] w-full max-w-lg flex-col overflow-hidden rounded-[26px] border border-white/10 bg-[#0A0A0D] shadow-2xl sm:max-h-[88dvh]"
+      >
         {/* Clean Step Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
           <div className="flex items-center gap-3">

@@ -361,6 +361,16 @@ begin
          settlement_expense_id = v_settlement_id
    where id = v_split.id;
 
+  insert into public.expense_audit_logs (
+    expense_id, expense_snapshot_id, actor_user_id, actor_name,
+    action, summary_text, old_total_paise, new_total_paise
+  ) values (
+    p_expense_id, p_expense_id, v_uid, v_actor_name,
+    'settled',
+    coalesce(v_payer_name, 'Member') || ' settled ' || public.format_paise_inr(v_split.amount_paise) || ' (' || v_method_label || ') • ' || v_time_label,
+    v_exp.total_paise, v_split.amount_paise
+  );
+
   if v_payer_uid is not null and v_payer_uid <> v_uid then
     insert into public.expense_notifications (
       recipient_user_id, actor_user_id, actor_name,

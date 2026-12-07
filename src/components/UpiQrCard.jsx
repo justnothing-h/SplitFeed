@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import QRCode from 'qrcode';
-import { QrCode, CheckCircle2, AlertTriangle } from 'lucide-react';
+import { QrCode, CheckCircle2, AlertTriangle, Copy, Check, Download } from 'lucide-react';
 import { formatRupees } from '../engine/ledger.js';
 import { validateQrPayload, decodeQrSegmentsText } from '../engine/upiPayment.js';
 
@@ -8,9 +8,10 @@ import { validateQrPayload, decodeQrSegmentsText } from '../engine/upiPayment.js
  * Dedicated UPI QR Generator & Validator:
  * - Strictly validates QR payload AND encoded QR byte segments against `selectedUri`.
  * - Supports toggling between Exact-Amount URI (`am=`) and Static VPA Only URI (without `am=`).
- * - VPA Only mode stays functional even when settlement amount input is empty/invalid.
+ * - Provides 1-tap Copy UPI ID and Save QR PNG for mobile "Scan from Gallery" flows.
  */
 export function UpiQrCard({
+  upiId = '',
   dynamicUri,
   staticUri,
   settlePaise,
@@ -22,6 +23,7 @@ export function UpiQrCard({
   const hasAnyValidVpaUri = Boolean(dynamicUri || staticUri);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [validation, setValidation] = useState({ valid: false, reason: '' });
+  const [copiedVpa, setCopiedVpa] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -163,6 +165,46 @@ export function UpiQrCard({
                 ? `${formatRupees(settlePaise)} QR ready`
                 : 'VPA Only QR ready'}
             </span>
+          </div>
+
+          <div className="mt-3 flex w-full items-center justify-center gap-2">
+            {upiId && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(upiId);
+                    setCopiedVpa(true);
+                    setTimeout(() => setCopiedVpa(false), 2000);
+                  } catch {
+                    // Ignore clipboard block
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black px-3 py-1.5 font-mono-num text-[11px] font-medium text-zinc-200 hover:border-white/40 hover:text-white"
+              >
+                {copiedVpa ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#4ADE80]" />
+                    <span>Copied UPI</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>Copy UPI ID</span>
+                  </>
+                )}
+              </button>
+            )}
+            {qrDataUrl && (
+              <a
+                href={qrDataUrl}
+                download={`outlays-upi-${settlePaise || 'vpa'}.png`}
+                className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black px-3 py-1.5 font-mono-num text-[11px] font-medium text-zinc-200 hover:border-white/40 hover:text-white"
+              >
+                <Download className="h-3 w-3" />
+                <span>Save QR</span>
+              </a>
+            )}
           </div>
         </div>
       )}

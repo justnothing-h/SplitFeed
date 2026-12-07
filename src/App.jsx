@@ -6,7 +6,6 @@ import {
   Users,
   X,
   ArrowRight,
-  LogOut,
   Bell,
   BarChart3,
   Download,
@@ -31,6 +30,7 @@ import {
   canVerifyEntry,
   canCancelPendingEntry,
   getEntryMutationPermissions,
+  reconcileSettledSplitsForFriend,
   getFirstName,
 } from './engine/immutableLedger.js';
 import {
@@ -70,9 +70,15 @@ import {
 import {
   subscribeToOutlaysRealtime,
   getBrowserNotificationPermission,
-  requestBrowserNotificationPermission,
   dispatchBrowserNotification,
 } from './lib/realtimeSync.js';
+import {
+  getPushSupportState,
+  enableDevicePushNotifications,
+  syncExistingPushSubscription,
+  unsubscribePushOnDevice,
+  triggerPushDispatch,
+} from './lib/pushNotifications.js';
 import { StoriesBar } from './components/StoriesBar.jsx';
 import { FeedCard } from './components/FeedCard.jsx';
 import { ExpenseModal } from './components/ExpenseModal.jsx';
@@ -171,6 +177,8 @@ export default function App() {
   const [browserPermission, setBrowserPermission] = useState(() =>
     getBrowserNotificationPermission()
   );
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const pushSupportState = getPushSupportState();
 
   // Navigation & filter state
   const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'friends'
@@ -479,6 +487,9 @@ export default function App() {
           setCloudNotifications(notifs);
           setCloudSettlementRequests(reqResult.requests);
           setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
+          syncExistingPushSubscription(activeSession.user.id).then((synced) => {
+            if (synced) setPushSubscribed(true);
+          });
         }
         setSqlSetupOpen(false);
       } catch (err) {
@@ -707,6 +718,9 @@ export default function App() {
         setCloudExpenses(ledger.expenses);
         setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
         triggerPulse(rpcRes?.expense_id || savedExpense.id, taggedFriendIds);
+        if (savedExpense.type === 'split' && taggedFriendIds.length > 0) {
+          triggerPushDispatch({ expenseId: rpcRes?.expense_id || null });
+        }
       } catch (err) {
         if (isSchemaMissingError(err)) {
           setSqlInitialTab('phase6');
@@ -799,6 +813,7 @@ export default function App() {
         setCloudFriends(ledger.friends);
         setCloudExpenses(ledger.expenses);
         triggerPulse(expenseId, []);
+        triggerPushDispatch({ expenseId });
         showToast(
           decision === 'verify'
             ? 'Verified & Locked'
@@ -964,6 +979,7 @@ export default function App() {
           setCloudExpenses(ledger.expenses);
           setSettleTarget(null);
           triggerPulse(sourceExpenseId, [friend.id]);
+          triggerPushDispatch();
           showToast(
             'Share Settled',
             `${getFirstName(splitMemberId === 'you' ? 'You' : friend.name)} settled ${formatRupees(settlePaise)}`
@@ -1005,6 +1021,7 @@ export default function App() {
         verificationStatus: ENTRY_VERIFICATION.VERIFIED,
         isLocked: true,
       };
+      const settledNow = Date.now();
       setLocalExpenses((prev) => [
         settlementEntry,
         ...prev.map((exp) =>
@@ -1012,8 +1029,19 @@ export default function App() {
             ? {
                 ...exp,
                 splits: (exp.splits || []).map((s) =>
-                  s.memberId === splitMemberId ? { ...s, isSettled: true } : s
+                  s.memberId === splitMemberId ? { ...s, isSettled: true, settledAt: settledNow } : s
                 ),
+                auditLogs: [
+                  ...(exp.auditLogs || []),
+                  {
+                    id: `aud-settle-${settledNow}`,
+                    action: 'settled',
+                    actorName: memberName,
+                    summaryText: `${memberName} settled ${formatRupees(settlePaise)} (${methodLabel}) • ${nowTime}`,
+                    newTotalPaise: settlePaise,
+                    createdAt: settledNow,
+                  },
+                ],
               }
             : exp
         ),
@@ -1055,6 +1083,7 @@ export default function App() {
         setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
         setSettleTarget(null);
         triggerPulse(null, [friend.id]);
+        triggerPushDispatch();
         showToast(
           `⏳ STEP 1 SENT TO ${friend.name.toUpperCase()}`,
           `Requested ${formatRupees(settlePaise)} (${methodLabel}). Balance settles once ${friend.name} approves Step 2.`
@@ -1131,6 +1160,7 @@ export default function App() {
 
         if (decision === 'approve') {
           triggerPulse(res?.expense_id, [friend.id]);
+          triggerPushDispatch({ expenseId: res?.expense_id || null });
           showToast(
             '✅ 2-STEP SETTLEMENT APPROVED',
             `Both parties approved ${formatRupees(req.amountPaise)} with ${friend.name}. Balance updated!`
@@ -1228,7 +1258,16 @@ export default function App() {
           : item
       )
     );
-    setLocalExpenses((prev) => [settlement, ...prev]);
+    setLocalExpenses((prev) =>
+      reconcileSettledSplitsForFriend({
+        expenses: [settlement, ...prev],
+        friendId: friend.id,
+        payerActor: req.payerActor,
+        recipientActor: req.recipientActor,
+        amountPaise: req.amountPaise,
+        summaryText: `Settled ${formatRupees(req.amountPaise)} (${methodLabel}) • ${formattedTime}`,
+      })
+    );
     setLocalNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
@@ -1342,12 +1381,46 @@ export default function App() {
   };
 
   const handleEnableBrowserAlerts = async () => {
-    const result = await requestBrowserNotificationPermission();
-    setBrowserPermission(result);
-    if (result === 'granted') {
+    const result = await enableDevicePushNotifications(
+      isCloudActive ? session?.user?.id : null
+    );
+    if (result.permission) {
+      setBrowserPermission(result.permission);
+    } else {
+      setBrowserPermission(getBrowserNotificationPermission());
+    }
+    if (result.subscribed) {
+      setPushSubscribed(true);
+      await triggerPushDispatch({ testSelf: true });
+      showToast(
+        'Push Alerts Enabled',
+        'Expense and settlement alerts will be pushed directly to this device.'
+      );
+    } else if (result.ok) {
       dispatchBrowserNotification(
         'Outlays Alerts Active',
         'You will receive alerts for verification requests and settlements.'
+      );
+      if (result.reason) {
+        showToast('Alerts Enabled', result.reason);
+      }
+    } else if (result.reason) {
+      showToast('Notifications', result.reason);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    const res = await triggerPushDispatch({ testSelf: true });
+    if ((res?.sent || 0) > 0) {
+      showToast('Test Push Sent', 'Check your Android/iOS notification tray.');
+    } else {
+      dispatchBrowserNotification(
+        'Outlays Test Alert',
+        'Device notifications are active for this session.'
+      );
+      showToast(
+        'Local Alert Triggered',
+        res?.reason || 'Wait a moment or ensure notifications are allowed for outlays.in.'
       );
     }
   };
@@ -1368,7 +1441,9 @@ export default function App() {
       setCloudNotifications(notifs);
       setCloudSettlementRequests(reqResult.requests);
       setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
-      if (claimedCount > 0) {
+      if (fields.isProfileUpdate) {
+        showToast('Profile Updated', `Saved changes for ${profile.display_name}`);
+      } else if (claimedCount > 0) {
         showToast(
           '🔗 SHADOW PROFILES CLAIMED',
           `Found & linked ${claimedCount} shared friend ledger${claimedCount > 1 ? 's' : ''}!`
@@ -1387,6 +1462,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    await unsubscribePushOnDevice(session?.user?.id || null);
+    setPushSubscribed(false);
     if (supabase) {
       await supabase.auth.signOut();
     }
@@ -1547,7 +1624,7 @@ export default function App() {
               type="button"
               onClick={() => setEditProfileOpen(true)}
               className="flex min-w-0 flex-1 items-center gap-3 text-left"
-              title="Edit Profile"
+              title="Profile"
             >
               <FunkyLogo
                 avatarId={user.avatarId}
@@ -1562,16 +1639,6 @@ export default function App() {
                 <p className="truncate font-mono-num text-[11px] text-zinc-400">{user.handle}</p>
               </div>
             </button>
-            {isCloudActive && (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                className="rounded-xl p-2 text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-                title="Sign out"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            )}
           </div>
         </aside>
 
@@ -1597,17 +1664,20 @@ export default function App() {
                 )}
               </button>
 
-              {isCloudActive && (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  className="rounded-full p-2 text-zinc-300 transition-colors hover:bg-white/[0.08] hover:text-white"
-                  title="Sign out"
-                  aria-label="Sign out"
-                >
-                  <LogOut className="h-5 w-5" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setEditProfileOpen(true)}
+                className="rounded-full border border-white/15 p-0.5 transition-colors hover:border-white/40"
+                title="Profile"
+                aria-label="Profile"
+              >
+                <FunkyLogo
+                  avatarId={user.avatarId}
+                  avatarUrl={user.avatarUrl}
+                  accentColor="#FFFFFF"
+                  size={28}
+                />
+              </button>
             </div>
           </header>
 
@@ -2114,7 +2184,12 @@ export default function App() {
             initialAccentColor="#FFFFFF"
             isEditing
             isCloudActive={isCloudActive}
+            pushSubscribed={pushSubscribed}
+            pushSupportState={pushSupportState}
+            onEnablePush={handleEnableBrowserAlerts}
+            onSendTestPush={handleSendTestPush}
             onClose={() => setEditProfileOpen(false)}
+            onSignOut={isCloudActive ? handleSignOut : null}
             onComplete={async (fields) => {
               if (isCloudActive) {
                 await handleCompleteOnboarding(fields);
@@ -2122,7 +2197,6 @@ export default function App() {
                 setLocalUser((prev) => ({
                   ...prev,
                   name: fields.displayName,
-                  handle: fields.handle,
                   upiId: fields.upiId || '',
                   avatarId: fields.avatarId,
                   avatarUrl: fields.avatarUrl || null,
@@ -2144,7 +2218,10 @@ export default function App() {
         onMarkAllRead={handleMarkAllRead}
         onMarkOneRead={handleMarkOneRead}
         browserPermission={browserPermission}
+        pushSupportState={pushSupportState}
+        pushSubscribed={pushSubscribed}
         onEnableBrowserAlerts={handleEnableBrowserAlerts}
+        onSendTestPush={handleSendTestPush}
       />
 
       <SettleUpModal
