@@ -1,5 +1,14 @@
-const CACHE_NAME = 'outlays-pwa-v6';
-const STATIC_ASSETS = ['/', '/index.html', '/manifest.json', '/icon-192.png', '/icon-512.png', '/icon.svg'];
+const CACHE_NAME = 'outlays-pwa-v7';
+const STATIC_ASSETS = [
+  '/',
+  '/index.html',
+  '/manifest.json',
+  '/icon-192.png',
+  '/icon-512.png',
+  '/icon.svg',
+  '/notification-icon.png',
+  '/notification-badge.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
@@ -82,8 +91,8 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title || 'Outlays', {
       body: payload.body || '',
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
+      icon: '/notification-icon.png',
+      badge: '/notification-badge.png',
       tag: payload.tag || 'outlays-push',
       data: { url: payload.url || '/' },
       vibrate: [120, 60, 120],

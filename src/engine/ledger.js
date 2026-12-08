@@ -29,20 +29,36 @@ export function rupeesToPaise(value) {
 /**
  * Format integer paise as an Indian Rupee string.
  * @param {number} paise
- * @param {{ signed?: boolean, showZeroSign?: boolean, compact?: boolean }} options
+ * @param {{ signed?: boolean, showZeroSign?: boolean, compact?: boolean, rounded?: boolean }} options
  */
 export function formatRupees(paise, options = {}) {
-  const { signed = false, showZeroSign = false, compact = false } = options;
+  const { signed = false, showZeroSign = false, compact = false, rounded = false } = options;
   const safePaise = Math.round(Number(paise) || 0);
   const absPaise = Math.abs(safePaise);
+  const prefix = compact ? '' : '₹';
+
+  if (rounded) {
+    const roundedRupees = Math.round(absPaise / 100);
+    const formattedInt = new Intl.NumberFormat('en-IN', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    }).format(roundedRupees);
+
+    if (roundedRupees === 0) {
+      return `${showZeroSign ? '+' : ''}${prefix}0`;
+    }
+    if (signed) {
+      return `${safePaise > 0 ? '+' : '-'}${prefix}${formattedInt}`;
+    }
+    return `${safePaise < 0 ? '-' : ''}${prefix}${formattedInt}`;
+  }
+
   const hasRemainder = absPaise % 100 !== 0;
 
   const formattedNumber = new Intl.NumberFormat('en-IN', {
     minimumFractionDigits: hasRemainder ? 2 : 0,
     maximumFractionDigits: hasRemainder ? 2 : 0,
   }).format(absPaise / 100);
-
-  const prefix = compact ? '' : '₹';
 
   if (safePaise === 0) {
     return `${showZeroSign ? '+' : ''}${prefix}0`;
@@ -66,32 +82,59 @@ export function paiseToInputString(paise) {
 /**
  * Deterministic remainder-safe equal split.
  * Splits totalPaise across participantIds so sum(shares) === totalPaise strictly.
- * Whole-rupee totals (>= ₹1 per person) divide cleanly in whole rupees with leftover ₹1
- * allocated to the last participants (e.g. ₹100 / 3 -> ₹33, ₹33, ₹34).
+ * Remainder paise (0..n-1) are distributed +1 paisa to the first participants in order.
  */
 export function splitEquallyPaise(totalPaise, participantIds) {
   const safeTotal = Math.max(0, Math.round(totalPaise));
   if (!participantIds || participantIds.length === 0) return [];
 
   const n = participantIds.length;
-  if (safeTotal % 100 === 0 && safeTotal >= n * 100) {
-    const totalRupees = safeTotal / 100;
-    const baseRupees = Math.floor(totalRupees / n);
-    const remainderRupees = totalRupees % n;
-
-    return participantIds.map((memberId, idx) => ({
-      memberId,
-      amountPaise: (baseRupees + (idx >= n - remainderRupees ? 1 : 0)) * 100,
-    }));
-  }
-
   const base = Math.floor(safeTotal / n);
   const remainder = safeTotal % n;
 
   return participantIds.map((memberId, idx) => ({
     memberId,
-    amountPaise: base + (idx >= n - remainder ? 1 : 0),
+    amountPaise: base + (idx < remainder ? 1 : 0),
   }));
+}
+
+/**
+ * Seed exact ₹ input values equally across participants by default, and as each candidate
+ * amount is edited manually, automatically split the remaining balance equally among all
+ * unedited candidates.
+ */
+export function recalculateExactSplitsAfterEdit({
+  totalPaise,
+  participantIds,
+  currentExactInputs = {},
+  manuallyEditedMap = {},
+  editedMemberId,
+  rawValue,
+}) {
+  const safeTotal = Math.max(0, Math.round(totalPaise));
+  const nextInputs = { ...currentExactInputs, [editedMemberId]: rawValue };
+  const nextEditedMap = { ...manuallyEditedMap, [editedMemberId]: true };
+
+  const uneditedIds = participantIds.filter((id) => !nextEditedMap[id]);
+  if (uneditedIds.length > 0) {
+    let editedSumPaise = 0;
+    for (const id of participantIds) {
+      if (nextEditedMap[id]) {
+        editedSumPaise += rupeesToPaise(nextInputs[id] || '0');
+      }
+    }
+    const remainingPaise = Math.max(0, safeTotal - editedSumPaise);
+    const distributed = splitEquallyPaise(remainingPaise, uneditedIds);
+    for (const item of distributed) {
+      nextInputs[item.memberId] =
+        item.amountPaise === 0 ? '0' : paiseToInputString(item.amountPaise);
+    }
+  }
+
+  return {
+    exactInputs: nextInputs,
+    manuallyEditedMap: nextEditedMap,
+  };
 }
 
 /**

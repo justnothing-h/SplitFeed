@@ -27,7 +27,7 @@ export function DiagnosticsPanel({
                 : 'text-white'
           }`}
         >
-          {formatRupees(overallNetPaise, { signed: overallNetPaise !== 0 })}
+          {formatRupees(overallNetPaise, { signed: overallNetPaise !== 0, rounded: true })}
         </p>
 
         <svg viewBox="0 0 240 44" className="mt-3 h-9 w-full" aria-hidden="true">
@@ -43,7 +43,7 @@ export function DiagnosticsPanel({
 
         <div className="mt-2 flex items-center justify-between font-mono-num text-xs text-zinc-400">
           <span>Spent</span>
-          <span className="font-semibold text-white">{formatRupees(myTrueSpendPaise)}</span>
+          <span className="font-semibold text-white">{formatRupees(myTrueSpendPaise, { rounded: true })}</span>
         </div>
       </div>
 
@@ -79,7 +79,7 @@ export function DiagnosticsPanel({
                       net > 0 ? 'text-[#4ADE80]' : net < 0 ? 'text-[#F87171]' : 'text-zinc-500'
                     }`}
                   >
-                    {formatRupees(net, { signed: net !== 0 })}
+                    {formatRupees(net, { signed: net !== 0, rounded: true })}
                   </span>
                 </button>
               );

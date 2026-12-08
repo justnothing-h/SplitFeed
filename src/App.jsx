@@ -8,8 +8,6 @@ import {
   ArrowRight,
   Bell,
   BarChart3,
-  Download,
-  Trash2,
   Clock,
   CheckCircle2,
   XCircle,
@@ -31,6 +29,7 @@ import {
   canCancelPendingEntry,
   getEntryMutationPermissions,
   reconcileSettledSplitsForFriend,
+  sortFriendsByBalanceAmount,
   getFirstName,
 } from './engine/immutableLedger.js';
 import {
@@ -469,8 +468,8 @@ export default function App() {
           const claimed = await claimShadowProfiles();
           if (claimed > 0) {
             showToast(
-              '🔗 SHADOW LEDGER LINKED',
-              `Automatically linked ${claimed} friend ledger${claimed > 1 ? 's' : ''} to your account!`
+              'Friends Linked',
+              `Linked ${claimed} shared friend record${claimed > 1 ? 's' : ''} to your account.`
             );
           }
           const [ledger, notifs] = await Promise.all([
@@ -497,7 +496,7 @@ export default function App() {
           setSqlInitialTab('phase2');
           setSqlSetupOpen(true);
         } else {
-          showToast('⚠️ SYNC ERROR', err.message || 'Could not sync with Supabase.');
+          showToast('Sync Error', err.message || 'Could not sync with server.');
         }
       } finally {
         setCloudSyncing(false);
@@ -548,15 +547,15 @@ export default function App() {
 
           if (evt.isRemote && evt.table === 'settlement_requests') {
             showToast(
-              '⏳ 2-STEP SETTLEMENT UPDATE',
-              'A friend updated a settlement approval request.'
+              'Settlement Updated',
+              'A friend updated a settlement request.'
             );
           } else if (evt.isRemote && evt.table === 'expenses') {
             showToast(
-              '⚡ LIVE REALTIME SYNC',
+              'Ledger Updated',
               targetExp
-                ? `Updated "${targetExp.title}" (${formatRupees(targetExp.totalPaise)}) live!`
-                : 'Ledger synced live from a friend.'
+                ? `Updated "${targetExp.title}" (${formatRupees(targetExp.totalPaise, { rounded: true })})`
+                : 'Ledger synced from a friend.'
             );
           }
         } catch {
@@ -665,10 +664,29 @@ export default function App() {
     });
   }, [expenses, filterType, searchQuery, friendsMap]);
 
-  const groupedFeed = useMemo(
-    () => groupExpensesByDate(filteredExpenses),
+  const sortedFriends = useMemo(
+    () => sortFriendsByBalanceAmount(friends, ledgerSummary.byFriend),
+    [friends, ledgerSummary.byFriend]
+  );
+
+  // Pending verifications initiated for this user stay pinned at the top of the expense log;
+  // once verified or declined, they move into their original expense date group.
+  const topVerificationExpenses = useMemo(
+    () =>
+      filteredExpenses
+        .filter((exp) => canVerifyEntry(exp, 'you'))
+        .sort((a, b) => {
+          if (b.date !== a.date) return b.date.localeCompare(a.date);
+          return (b.createdAt || 0) - (a.createdAt || 0);
+        }),
     [filteredExpenses]
   );
+
+  const groupedFeed = useMemo(() => {
+    const pinnedIds = new Set(topVerificationExpenses.map((e) => e.id));
+    const regularEntries = filteredExpenses.filter((exp) => !pinnedIds.has(exp.id));
+    return groupExpensesByDate(regularEntries);
+  }, [filteredExpenses, topVerificationExpenses]);
 
   const activeDrawerFriend = drawerFriendId ? friendsMap[drawerFriendId] : null;
   const activeDrawerExpenses = useMemo(() => {
@@ -815,11 +833,11 @@ export default function App() {
         triggerPulse(expenseId, []);
         triggerPushDispatch({ expenseId });
         showToast(
-          decision === 'verify'
-            ? 'Verified & Locked'
-            : decision === 'reject'
-              ? 'Entry Declined'
-              : 'Entry Cancelled',
+            decision === 'verify'
+              ? 'Verified'
+              : decision === 'reject'
+                ? 'Entry Declined'
+                : 'Entry Cancelled',
           target.title
         );
       } catch (err) {
@@ -837,7 +855,7 @@ export default function App() {
 
     if (decision === 'cancel' && !canCancelPendingEntry(target, 'you')) return;
     if ((decision === 'verify' || decision === 'reject') && !canVerifyEntry(target, 'you')) {
-      showToast('Counterparty Required', 'Only the other party can verify this entry.');
+      showToast('Approval Required', 'Only the other person can verify this entry.');
       return;
     }
 
@@ -867,7 +885,7 @@ export default function App() {
     const target = expenses.find((e) => e.id === expenseId);
     const perms = getEntryMutationPermissions(target);
     if (target && !perms.canDelete) {
-      showToast('Immutable Entry', perms.reason);
+      showToast('Cannot Delete', perms.reason);
       return;
     }
 
@@ -1085,15 +1103,15 @@ export default function App() {
         triggerPulse(null, [friend.id]);
         triggerPushDispatch();
         showToast(
-          `⏳ STEP 1 SENT TO ${friend.name.toUpperCase()}`,
-          `Requested ${formatRupees(settlePaise)} (${methodLabel}). Balance settles once ${friend.name} approves Step 2.`
+          'Settlement Requested',
+          `Requested ${formatRupees(settlePaise)} (${methodLabel}). Balance updates once ${friend.name} approves.`
         );
       } catch (err) {
         if (isSchemaMissingError(err)) {
           setSqlInitialTab('phase5');
           setSqlSetupOpen(true);
         } else {
-          showToast('⚠️ REQUEST FAILED', err.message || 'Could not initiate 2-step settlement.');
+          showToast('Request Failed', err.message || 'Could not initiate settlement.');
         }
       } finally {
         setCloudSyncing(false);
@@ -1134,8 +1152,8 @@ export default function App() {
     setSettleTarget(null);
     triggerPulse(null, [friend.id]);
     showToast(
-      `⏳ STEP 1 SUBMITTED`,
-      `Awaiting ${friend.name}'s Step 2 approval for ${formatRupees(settlePaise)}.`
+      'Settlement Requested',
+      `Waiting for ${friend.name}'s approval for ${formatRupees(settlePaise)}.`
     );
   };
 
@@ -1162,16 +1180,16 @@ export default function App() {
           triggerPulse(res?.expense_id, [friend.id]);
           triggerPushDispatch({ expenseId: res?.expense_id || null });
           showToast(
-            '✅ 2-STEP SETTLEMENT APPROVED',
-            `Both parties approved ${formatRupees(req.amountPaise)} with ${friend.name}. Balance updated!`
+            'Settlement Approved',
+            `Approved ${formatRupees(req.amountPaise)} with ${friend.name}.`
           );
         } else if (decision === 'reject') {
-          showToast('❌ REQUEST DECLINED', `Declined ${friend.name}'s settlement request.`);
+          showToast('Request Declined', `Declined ${friend.name}'s settlement request.`);
         } else {
-          showToast('🚫 REQUEST CANCELLED', `Cancelled settlement request with ${friend.name}.`);
+          showToast('Request Cancelled', `Cancelled settlement request with ${friend.name}.`);
         }
       } catch (err) {
-        showToast('⚠️ ACTION FAILED', err.message || 'Could not update settlement request.');
+        showToast('Action Failed', err.message || 'Could not update settlement request.');
       } finally {
         setCloudSyncing(false);
       }
@@ -1186,7 +1204,7 @@ export default function App() {
       return;
     }
     if (effectiveDecision === 'approve' && !isDemoSimApprove && !canApproveSettlementRequest(req, 'you')) {
-      showToast('🔒 DUAL APPROVAL REQUIRED', 'Only the other party can approve Step 2.');
+      showToast('Approval Required', 'Only the other person can approve this settlement.');
       return;
     }
 
@@ -1199,7 +1217,7 @@ export default function App() {
         prev.map((item) => (item.id === req.id ? { ...item, status: nextStatus } : item))
       );
       showToast(
-        effectiveDecision === 'cancel' ? '🚫 REQUEST CANCELLED' : '❌ REQUEST DECLINED',
+        effectiveDecision === 'cancel' ? 'Request Cancelled' : 'Request Declined',
         `Settlement request of ${formatRupees(req.amountPaise)} with ${friend.name} was ${
           effectiveDecision === 'cancel' ? 'cancelled' : 'declined'
         }.`
@@ -1317,15 +1335,15 @@ export default function App() {
         setCloudExpenses(ledger.expenses);
         triggerPulse(null, [created.id]);
         showToast(
-          '✨ FRIEND LINKED',
-          `${created.name} linked two-way in real time!`
+          'Friend Added',
+          `${created.name} added to your friends.`
         );
       } catch (err) {
         if (isSchemaMissingError(err)) {
           setSqlInitialTab('phase2');
           setSqlSetupOpen(true);
         } else {
-          showToast('⚠️ ADD FRIEND FAILED', err.message || 'Could not add friend.');
+          showToast('Could Not Add Friend', err.message || 'Could not add friend.');
         }
       } finally {
         setCloudSyncing(false);
@@ -1335,6 +1353,14 @@ export default function App() {
 
   const handleRemoveFriend = async (friend) => {
     if (!friend?.id) return;
+    const friendNet = ledgerSummary.byFriend[friend.id]?.netPaise ?? 0;
+    if (friendNet !== 0) {
+      showToast(
+        'Settle Balance First',
+        `Settle ${formatRupees(Math.abs(friendNet))} with ${friend.name} before unfriending.`
+      );
+      return;
+    }
     if (isCloudActive && session?.user?.id) {
       try {
         setCloudSyncing(true);
@@ -1344,9 +1370,9 @@ export default function App() {
         setCloudExpenses(ledger.expenses);
         setDrawerFriendId((prev) => (prev === friend.id ? null : prev));
         setSettleTarget((prev) => (prev?.friend?.id === friend.id ? null : prev));
-        showToast('👋 FRIEND REMOVED', `Removed ${friend.name} from your friends list.`);
+        showToast('Friend Removed', `Removed ${friend.name} from your friends list.`);
       } catch (err) {
-        showToast('⚠️ REMOVE FAILED', err.message || 'Could not remove friend.');
+        showToast('Remove Failed', err.message || 'Could not remove friend.');
       } finally {
         setCloudSyncing(false);
       }
@@ -1354,7 +1380,7 @@ export default function App() {
       setLocalFriends((prev) => prev.filter((f) => f.id !== friend.id));
       setDrawerFriendId((prev) => (prev === friend.id ? null : prev));
       setSettleTarget((prev) => (prev?.friend?.id === friend.id ? null : prev));
-      showToast('👋 FRIEND REMOVED', `Removed ${friend.name} from your friends list.`);
+      showToast('Friend Removed', `Removed ${friend.name} from your friends list.`);
     }
   };
 
@@ -1391,7 +1417,6 @@ export default function App() {
     }
     if (result.subscribed) {
       setPushSubscribed(true);
-      await triggerPushDispatch({ testSelf: true });
       showToast(
         'Push Alerts Enabled',
         'Expense and settlement alerts will be pushed directly to this device.'
@@ -1399,29 +1424,13 @@ export default function App() {
     } else if (result.ok) {
       dispatchBrowserNotification(
         'Outlays Alerts Active',
-        'You will receive alerts for verification requests and settlements.'
+        'You will receive alerts for expenses and settlements.'
       );
       if (result.reason) {
         showToast('Alerts Enabled', result.reason);
       }
     } else if (result.reason) {
       showToast('Notifications', result.reason);
-    }
-  };
-
-  const handleSendTestPush = async () => {
-    const res = await triggerPushDispatch({ testSelf: true });
-    if ((res?.sent || 0) > 0) {
-      showToast('Test Push Sent', 'Check your Android/iOS notification tray.');
-    } else {
-      dispatchBrowserNotification(
-        'Outlays Test Alert',
-        'Device notifications are active for this session.'
-      );
-      showToast(
-        'Local Alert Triggered',
-        res?.reason || 'Wait a moment or ensure notifications are allowed for outlays.in.'
-      );
     }
   };
 
@@ -1445,7 +1454,7 @@ export default function App() {
         showToast('Profile Updated', `Saved changes for ${profile.display_name}`);
       } else if (claimedCount > 0) {
         showToast(
-          '🔗 SHADOW PROFILES CLAIMED',
+          'Friends Linked',
           `Found & linked ${claimedCount} shared friend ledger${claimedCount > 1 ? 's' : ''}!`
         );
       } else {
@@ -1681,23 +1690,6 @@ export default function App() {
             </div>
           </header>
 
-          {/* Optional SQL Setup Prompt (only when DB migration is missing) */}
-          {isCloudActive && (needsPhase3Migration || needsPhase5Migration) && (
-            <div className="flex items-center justify-between border-b border-white/[0.08] bg-white/[0.04] px-4 py-2 text-xs text-zinc-300">
-              <span>Database update needed for mutual verification</span>
-              <button
-                type="button"
-                onClick={() => {
-                  setSqlInitialTab('phase6');
-                  setSqlSetupOpen(true);
-                }}
-                className="font-semibold text-white underline"
-              >
-                Setup SQL
-              </button>
-            </div>
-          )}
-
           {/* Bigger Stories Bar (First Name Only) */}
           <StoriesBar
             user={user}
@@ -1732,7 +1724,7 @@ export default function App() {
                       Spent
                     </span>
                     <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-white sm:text-[19px]">
-                      {formatRupees(ledgerSummary.myTrueSpendPaise)}
+                      {formatRupees(ledgerSummary.myTrueSpendPaise, { rounded: true })}
                     </p>
                   </button>
 
@@ -1745,7 +1737,7 @@ export default function App() {
                       Owed
                     </span>
                     <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-[#4ADE80] sm:text-[19px]">
-                      +{formatRupees(ledgerSummary.totalToReceivePaise)}
+                      +{formatRupees(ledgerSummary.totalToReceivePaise, { rounded: true })}
                     </p>
                   </button>
 
@@ -1758,7 +1750,7 @@ export default function App() {
                       You owe
                     </span>
                     <p className="mt-1 truncate font-mono-num text-[17px] font-bold text-[#F87171] sm:text-[19px]">
-                      -{formatRupees(ledgerSummary.totalToPayPaise)}
+                      -{formatRupees(ledgerSummary.totalToPayPaise, { rounded: true })}
                     </p>
                   </button>
                 </section>
@@ -1896,9 +1888,34 @@ export default function App() {
                   </div>
                 </section>
 
+                {/* Pinned Verification Requests (shown at top until Verified or Declined) */}
+                {topVerificationExpenses.length > 0 && (
+                  <section aria-label="Pending Verifications" className="mt-4 space-y-2.5 px-4">
+                    <span className="block px-1 font-display text-xs font-semibold uppercase tracking-wider text-amber-300">
+                      Verify Expense{topVerificationExpenses.length > 1 ? 's' : ''} ({topVerificationExpenses.length})
+                    </span>
+                    <div className="space-y-2.5">
+                      {topVerificationExpenses.map((expense) => (
+                        <FeedCard
+                          key={expense.id}
+                          expense={expense}
+                          friendsMap={friendsMap}
+                          showDateBadge
+                          isPulsing={pulsingExpenseIds.includes(expense.id)}
+                          onEdit={openEditExpense}
+                          onDelete={handleDeleteExpense}
+                          onVerifyEntry={handleVerifyEntry}
+                          onSettleMemberSplit={handleSettleMemberSplit}
+                          onSelectFriend={(fid) => setDrawerFriendId(fid)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                )}
+
                 {/* Date-Wise Feed */}
                 <section aria-label="Expense Feed" className="mt-4 space-y-5 px-4">
-                  {groupedFeed.length === 0 ? (
+                  {groupedFeed.length === 0 && topVerificationExpenses.length === 0 ? (
                     <div className="brutal-card rounded-[24px] p-10 text-center">
                       <p className="text-base font-semibold text-white">No entries yet</p>
                       <button
@@ -1918,7 +1935,7 @@ export default function App() {
                             {formatDateShort(group.date)}
                           </span>
                           <span className="font-mono-num text-xs text-zinc-500">
-                            {formatRupees(group.dayTrueSpendPaise)}
+                            {formatRupees(group.dayTrueSpendPaise, { rounded: true })}
                           </span>
                         </div>
 
@@ -1956,90 +1973,68 @@ export default function App() {
               <section className="space-y-4 p-4">
                 <div className="flex items-center justify-between px-1">
                   <h2 className="font-display text-base font-semibold text-white">
-                    Friends ({friends.length})
+                    Friends ({sortedFriends.length})
                   </h2>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditProfileOpen(true)}
-                      className="rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium text-zinc-200 hover:bg-white/10"
-                    >
-                      Profile
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setAddFriendOpen(true)}
-                      className="rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-black hover:opacity-90"
-                    >
-                      + Add
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setAddFriendOpen(true)}
+                    className="rounded-full bg-white px-3.5 py-1.5 text-xs font-bold text-black hover:opacity-90"
+                  >
+                    + Add
+                  </button>
                 </div>
 
-                {friends.length === 0 ? (
+                {sortedFriends.length === 0 ? (
                   <div className="brutal-card rounded-[24px] p-8 text-center text-sm text-zinc-500">
                     No friends yet.
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    {friends.map((friend) => {
+                    {sortedFriends.map((friend) => {
                       const s = ledgerSummary.byFriend[friend.id] || { netPaise: 0 };
                       return (
-                        <div
+                        <button
                           key={friend.id}
-                          className="brutal-card brutal-card-hover flex w-full items-center justify-between gap-2 rounded-[22px] p-3.5"
+                          type="button"
+                          onClick={() => setDrawerFriendId(friend.id)}
+                          className="brutal-card brutal-card-hover flex w-full items-center justify-between gap-2 rounded-[22px] p-3.5 text-left"
                         >
-                          <button
-                            type="button"
-                            onClick={() => setDrawerFriendId(friend.id)}
-                            className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
-                          >
-                            <div className="flex min-w-0 items-center gap-3">
-                              <div className="shrink-0 rounded-full border border-white/20 p-[2px]">
-                                <FunkyLogo
-                                  avatarId={friend.avatarId}
-                                  avatarUrl={friend.avatarUrl}
-                                  accentColor="#E4E4E7"
-                                  size={42}
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="truncate text-[15px] font-semibold text-white">
-                                  {friend.name}
-                                </p>
-                                <p className="truncate font-mono-num text-xs text-zinc-500">
-                                  {friend.handle}
-                                </p>
-                              </div>
+                          <div className="flex min-w-0 items-center gap-3">
+                            <div className="shrink-0 rounded-full border border-white/20 p-[2px]">
+                              <FunkyLogo
+                                avatarId={friend.avatarId}
+                                avatarUrl={friend.avatarUrl}
+                                accentColor="#E4E4E7"
+                                size={42}
+                              />
                             </div>
-
-                            <div className="flex shrink-0 items-center gap-2">
-                              <span
-                                className={`font-mono-num text-sm font-bold ${
-                                  s.netPaise > 0
-                                    ? 'text-[#4ADE80]'
-                                    : s.netPaise < 0
-                                      ? 'text-[#F87171]'
-                                      : 'text-zinc-500'
-                                }`}
-                              >
-                                {s.netPaise === 0
-                                  ? '₹0'
-                                  : formatRupees(s.netPaise, { signed: true })}
-                              </span>
-                              <ArrowRight className="h-4 w-4 text-zinc-600" />
+                            <div className="min-w-0">
+                              <p className="truncate text-[15px] font-semibold text-white">
+                                {friend.name}
+                              </p>
+                              <p className="truncate font-mono-num text-xs text-zinc-500">
+                                {friend.handle}
+                              </p>
                             </div>
-                          </button>
+                          </div>
 
-                          <button
-                            type="button"
-                            onClick={() => setDrawerFriendId(friend.id)}
-                            className="shrink-0 rounded-lg p-1.5 text-zinc-500 hover:text-white"
-                            aria-label={`Open ${friend.name}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span
+                              className={`font-mono-num text-sm font-bold ${
+                                s.netPaise > 0
+                                  ? 'text-[#4ADE80]'
+                                  : s.netPaise < 0
+                                    ? 'text-[#F87171]'
+                                    : 'text-zinc-500'
+                              }`}
+                            >
+                              {s.netPaise === 0
+                                ? '₹0'
+                                : formatRupees(s.netPaise, { signed: true, rounded: true })}
+                            </span>
+                            <ArrowRight className="h-4 w-4 text-zinc-600" />
+                          </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -2187,7 +2182,6 @@ export default function App() {
             pushSubscribed={pushSubscribed}
             pushSupportState={pushSupportState}
             onEnablePush={handleEnableBrowserAlerts}
-            onSendTestPush={handleSendTestPush}
             onClose={() => setEditProfileOpen(false)}
             onSignOut={isCloudActive ? handleSignOut : null}
             onComplete={async (fields) => {
@@ -2221,7 +2215,6 @@ export default function App() {
         pushSupportState={pushSupportState}
         pushSubscribed={pushSubscribed}
         onEnableBrowserAlerts={handleEnableBrowserAlerts}
-        onSendTestPush={handleSendTestPush}
       />
 
       <SettleUpModal

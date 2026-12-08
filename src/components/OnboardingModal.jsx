@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Sparkles,
   Check,
   AlertCircle,
   X,
@@ -11,9 +10,9 @@ import {
   BellRing,
 } from 'lucide-react';
 import { FunkyLogo } from './FunkyLogo.jsx';
-import { AVATAR_GLYPHS as FUNKY_AVATARS, ACCENT_COLORS } from '../data/constants.js';
+import { AvatarCropModal } from './AvatarCropModal.jsx';
 import { checkHandleAvailable } from '../lib/cloudAdapter.js';
-import { uploadProfileAvatar } from '../lib/avatarUpload.js';
+import { uploadCroppedAvatarBlob } from '../lib/avatarUpload.js';
 
 /**
  * First-Time User Profile Onboarding & Edit Profile Modal
@@ -37,7 +36,6 @@ export function OnboardingModal({
   pushSubscribed = false,
   pushSupportState = 'supported',
   onEnablePush = null,
-  onSendTestPush = null,
   onClose = null,
   onSignOut = null,
   onComplete,
@@ -54,6 +52,7 @@ export function OnboardingModal({
   const [avatarUrl, setAvatarUrl] = useState(initialAvatarUrl || googleAvatarUrl || null);
   const [accentColor, setAccentColor] = useState(initialAccentColor || '#CCFF00');
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [cropImageSrc, setCropImageSrc] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [handleState, setHandleState] = useState('idle'); // 'idle' | 'checking' | 'available' | 'taken'
@@ -84,19 +83,40 @@ export function OnboardingModal({
     };
   }, [handle, isCloudActive]);
 
-  const handleGallerySelect = async (e) => {
+  const handleGallerySelect = (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    if (!file.type?.startsWith('image/')) {
+      setError('Please select a valid image file.');
+      return;
+    }
+    setError('');
+    const reader = new FileReader();
+    reader.onload = () => {
+      setCropImageSrc(String(reader.result));
+    };
+    reader.onerror = () => {
+      setError('Could not read selected image.');
+    };
+    reader.readAsDataURL(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleConfirmCrop = async ({ blob, dataUrl }) => {
+    setCropImageSrc(null);
     setUploadingPhoto(true);
     setError('');
     try {
-      const uploadedUrl = await uploadProfileAvatar(file, isCloudActive ? userId : null);
+      const uploadedUrl = await uploadCroppedAvatarBlob(
+        blob,
+        dataUrl,
+        isCloudActive ? userId : null
+      );
       setAvatarUrl(uploadedUrl);
     } catch (err) {
       setError(err.message || 'Could not process image.');
     } finally {
       setUploadingPhoto(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -138,9 +158,6 @@ export function OnboardingModal({
       <div className="brutal-card w-full max-w-md sm:max-w-lg rounded-2xl p-4 sm:p-5">
         <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
           <div>
-            <span className="font-mono-num text-[10px] font-semibold uppercase tracking-widest text-zinc-400">
-              {isEditing ? 'ACCOUNT DETAILS' : 'IDENTITY SETUP'}
-            </span>
             <h2 className="font-display text-lg font-bold text-white">
               {isEditing ? 'Profile' : 'Setup Your Profile'}
             </h2>
@@ -154,9 +171,7 @@ export function OnboardingModal({
             >
               <X className="h-4 w-4" />
             </button>
-          ) : (
-            <Sparkles className="h-4 w-4 text-zinc-300" />
-          )}
+          ) : null}
         </div>
 
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
@@ -194,30 +209,20 @@ export function OnboardingModal({
                   type="button"
                   disabled={uploadingPhoto}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-1 font-mono-num text-[10px] font-bold text-[#0A0A0C] hover:opacity-90 disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#0A0A0C] hover:opacity-90 disabled:opacity-50"
                 >
                   <ImagePlus className="h-3 w-3" />
-                  <span>{uploadingPhoto ? 'UPLOADING...' : 'FROM GALLERY'}</span>
+                  <span>{uploadingPhoto ? 'Uploading...' : 'Change photo'}</span>
                 </button>
 
                 {googleAvatarUrl && avatarUrl !== googleAvatarUrl && (
                   <button
                     type="button"
                     onClick={() => setAvatarUrl(googleAvatarUrl)}
-                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 font-mono-num text-[10px] text-zinc-300 hover:text-white"
+                    className="inline-flex items-center gap-1 rounded-full border border-white/15 px-2.5 py-1 text-[11px] text-zinc-300 hover:text-white"
                   >
                     <RotateCcw className="h-2.5 w-2.5" />
-                    <span>GOOGLE</span>
-                  </button>
-                )}
-
-                {avatarUrl && (
-                  <button
-                    type="button"
-                    onClick={() => setAvatarUrl(null)}
-                    className="rounded-full border border-white/10 px-2 py-1 font-mono-num text-[10px] text-zinc-400 hover:text-white"
-                  >
-                    USE SVG
+                    <span>Google photo</span>
                   </button>
                 )}
               </div>
@@ -226,12 +231,12 @@ export function OnboardingModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                NAME *
+              <label className="mb-1 block text-xs font-medium text-zinc-400">
+                Name
               </label>
               <input
                 type="text"
-                placeholder="Kartavya"
+                placeholder="Your name"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 required
@@ -241,23 +246,23 @@ export function OnboardingModal({
 
             <div>
               <div className="mb-1 flex items-center justify-between">
-                <label className="font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                  {isEditing ? 'USERNAME (@HANDLE)' : 'UNIQUE @HANDLE *'}
+                <label className="text-xs font-medium text-zinc-400">
+                  Username
                 </label>
                 {isEditing ? (
-                  <span className="inline-flex items-center gap-1 font-mono-num text-[9.5px] font-semibold text-zinc-500">
-                    <Lock className="h-2.5 w-2.5" /> UNEDITABLE
+                  <span className="inline-flex items-center gap-1 text-[10px] text-zinc-500">
+                    <Lock className="h-2.5 w-2.5" /> Locked
                   </span>
                 ) : (
                   <>
                     {handleState === 'available' && (
-                      <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#A3E635]">
-                        <Check className="h-2.5 w-2.5" /> FREE
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#4ADE80]">
+                        <Check className="h-2.5 w-2.5" /> Available
                       </span>
                     )}
                     {handleState === 'taken' && (
-                      <span className="inline-flex items-center gap-0.5 font-mono-num text-[9.5px] font-semibold text-[#EF4444]">
-                        <AlertCircle className="h-2.5 w-2.5" /> TAKEN
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-[#EF4444]">
+                        <AlertCircle className="h-2.5 w-2.5" /> Taken
                       </span>
                     )}
                   </>
@@ -265,7 +270,7 @@ export function OnboardingModal({
               </div>
               <input
                 type="text"
-                placeholder="@kartavya"
+                placeholder="@username"
                 value={isEditing ? initialHandle || handle : handle}
                 onChange={(e) => {
                   if (!isEditing) setHandle(e.target.value);
@@ -286,8 +291,8 @@ export function OnboardingModal({
 
           {isEditing && initialEmail && (
             <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                EMAIL
+              <label className="mb-1 block text-xs font-medium text-zinc-400">
+                Email
               </label>
               <input
                 type="email"
@@ -301,8 +306,8 @@ export function OnboardingModal({
 
           {isCloudActive && (
             <div>
-              <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                PHONE (UNIQUE • LINKS SHADOW BILLS)
+              <label className="mb-1 block text-xs font-medium text-zinc-400">
+                Phone
               </label>
               <input
                 type="tel"
@@ -315,73 +320,28 @@ export function OnboardingModal({
           )}
 
           <div>
-            <label className="mb-1 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-              YOUR UPI ID (OPTIONAL • FOR 1-TAP RECEIVE LINKS & QR)
+            <label className="mb-1 block text-xs font-medium text-zinc-400">
+              UPI ID
             </label>
             <input
               type="text"
-              placeholder="name@okaxis / 9811042108@ybl"
+              placeholder="name@okaxis"
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
               className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 font-mono-num text-xs text-white placeholder:text-zinc-600 focus:border-white/30 focus:outline-none"
             />
           </div>
 
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-              FALLBACK SVG ICON
-            </label>
-            <div className="grid grid-cols-4 gap-2">
-              {FUNKY_AVATARS.map((av) => (
-                <button
-                  key={av.id}
-                  type="button"
-                  onClick={() => {
-                    setAvatarId(av.id);
-                    setAvatarUrl(null);
-                  }}
-                  className={`flex flex-col items-center gap-1 rounded-xl border p-2 transition-colors ${
-                    !avatarUrl && avatarId === av.id
-                      ? 'border-white bg-white/[0.06]'
-                      : 'border-white/[0.06] bg-[#141518] hover:border-white/20'
-                  }`}
-                >
-                  <FunkyLogo avatarId={av.id} accentColor={accentColor} size={30} />
-                  <span className="font-mono-num text-[9px] text-zinc-400">{av.label}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1.5 block font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-              RING ACCENT
-            </label>
-            <div className="flex items-center gap-2.5">
-              {ACCENT_COLORS.map((color) => (
-                <button
-                  key={color}
-                  type="button"
-                  onClick={() => setAccentColor(color)}
-                  className={`h-7 w-7 rounded-full border-2 transition-transform ${
-                    accentColor === color ? 'scale-110 border-white' : 'border-transparent'
-                  }`}
-                  style={{ backgroundColor: color }}
-                />
-              ))}
-            </div>
-          </div>
-
           {isEditing && isCloudActive && onEnablePush && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.08] bg-[#141518] px-3.5 py-2.5">
               <div className="min-w-0">
-                <p className="flex items-center gap-1.5 font-mono-num text-[10px] font-semibold uppercase text-zinc-400">
-                  <BellRing className="h-3 w-3" />
-                  <span>DEVICE PUSH NOTIFICATIONS</span>
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-zinc-200">
+                  <BellRing className="h-3.5 w-3.5" />
+                  <span>Push Notifications</span>
                 </p>
-                <p className="mt-0.5 text-xs text-zinc-300">
+                <p className="mt-0.5 text-xs text-zinc-400">
                   {pushSupportState === 'ios-install-required'
-                    ? 'Add Outlays to iPhone Home Screen to enable'
+                    ? 'Add Outlays to Home Screen to enable'
                     : pushSupportState === 'denied'
                       ? 'Blocked in browser settings'
                       : pushSubscribed
@@ -389,21 +349,19 @@ export function OnboardingModal({
                         : 'Get expense & settle alerts on your phone'}
                 </p>
               </div>
-              {pushSupportState === 'denied' || pushSupportState === 'ios-install-required' ? null : pushSubscribed && onSendTestPush ? (
-                <button
-                  type="button"
-                  onClick={onSendTestPush}
-                  className="shrink-0 rounded-full border border-[#4ADE80]/35 bg-[#4ADE80]/10 px-3 py-1 font-mono-num text-[10.5px] font-semibold text-[#4ADE80] hover:bg-[#4ADE80]/20"
-                >
-                  TEST
-                </button>
+              {pushSupportState === 'denied' || pushSupportState === 'ios-install-required' || pushSubscribed ? (
+                pushSubscribed ? (
+                  <span className="shrink-0 rounded-full bg-[#4ADE80]/15 px-2.5 py-1 text-[11px] font-semibold text-[#4ADE80]">
+                    Active
+                  </span>
+                ) : null
               ) : (
                 <button
                   type="button"
                   onClick={onEnablePush}
-                  className="shrink-0 rounded-full bg-white px-3 py-1 font-mono-num text-[10.5px] font-bold text-black hover:opacity-90"
+                  className="shrink-0 rounded-full bg-white px-3 py-1 text-xs font-bold text-black hover:opacity-90"
                 >
-                  ENABLE
+                  Enable
                 </button>
               )}
             </div>
@@ -443,6 +401,12 @@ export function OnboardingModal({
           )}
         </form>
       </div>
+
+      <AvatarCropModal
+        imageSrc={cropImageSrc}
+        onCancel={() => setCropImageSrc(null)}
+        onConfirm={handleConfirmCrop}
+      />
     </div>
   );
 }

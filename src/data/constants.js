@@ -3,19 +3,20 @@
  */
 
 export const CATEGORIES = [
-  { id: 'FOOD', label: 'Food', emoji: '🍔', color: '#E4E4E7' },
-  { id: 'CHAI', label: 'Chai', emoji: '☕', color: '#D4D4D8' },
-  { id: 'SNACKS', label: 'Snacks', emoji: '🥟', color: '#E4E4E7' },
-  { id: 'CAB', label: 'Cab', emoji: '🚕', color: '#A1A1AA' },
-  { id: 'GROCERY', label: 'Groceries', emoji: '🛒', color: '#F4F4F5' },
-  { id: 'TRAVEL', label: 'Travel', emoji: '🚆', color: '#D4D4D8' },
-  { id: 'MOVIES', label: 'Movies', emoji: '🎬', color: '#A1A1AA' },
-  { id: 'SHOPPING', label: 'Shopping', emoji: '🛍️', color: '#E4E4E7' },
-  { id: 'TECH', label: 'Bills', emoji: '⚡', color: '#71717A' },
-  { id: 'RENT', label: 'Rent', emoji: '🏠', color: '#52525B' },
-  { id: 'HEALTH', label: 'Health', emoji: '💊', color: '#A1A1AA' },
-  { id: 'OTHER', label: 'Other', emoji: '✨', color: '#71717A' },
-  { id: 'SETTLED', label: 'Settled', emoji: '🤝', color: '#3F3F46' },
+  { id: 'FOOD', label: 'Food', emoji: '☕', color: '#E4E4E7', inPicker: true },
+  { id: 'GROCERY', label: 'Groceries', emoji: '🛒', color: '#F4F4F5', inPicker: true },
+  { id: 'TRAVEL', label: 'Travel', emoji: '🚆', color: '#D4D4D8', inPicker: true },
+  { id: 'MOVIES', label: 'Movies', emoji: '🎬', color: '#A1A1AA', inPicker: true },
+  { id: 'SHOPPING', label: 'Shopping', emoji: '🛍️', color: '#E4E4E7', inPicker: true },
+  { id: 'TECH', label: 'Bills', emoji: '⚡', color: '#71717A', inPicker: true },
+  { id: 'RENT', label: 'Rent', emoji: '🏠', color: '#52525B', inPicker: true },
+  { id: 'HEALTH', label: 'Health', emoji: '💊', color: '#A1A1AA', inPicker: true },
+  { id: 'OTHER', label: 'Other', emoji: '✨', color: '#71717A', inPicker: true },
+  // Legacy & internal categories kept for display compatibility on historical rows
+  { id: 'CHAI', label: 'Chai', emoji: '☕', color: '#D4D4D8', inPicker: false },
+  { id: 'SNACKS', label: 'Snacks', emoji: '🥟', color: '#E4E4E7', inPicker: false },
+  { id: 'CAB', label: 'Cab', emoji: '🚕', color: '#A1A1AA', inPicker: false },
+  { id: 'SETTLED', label: 'Settled', emoji: '🤝', color: '#3F3F46', inPicker: false },
 ];
 
 export const AVATAR_GLYPHS = [

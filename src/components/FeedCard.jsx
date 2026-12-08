@@ -19,7 +19,7 @@ import {
   Clock,
   Check,
 } from 'lucide-react';
-import { analyzeExpenseForYou, formatRupees } from '../engine/ledger.js';
+import { analyzeExpenseForYou, formatRupees, formatDateShort } from '../engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
   getFirstName,
@@ -36,7 +36,6 @@ function CategoryGlyph({ category, isSettlement }) {
   if (isSettlement || category === 'SETTLED') return <Handshake className={iconClass} strokeWidth={1.8} />;
   switch (category) {
     case 'FOOD':
-      return <Utensils className={iconClass} strokeWidth={1.8} />;
     case 'CHAI':
       return <Coffee className={iconClass} strokeWidth={1.8} />;
     case 'SNACKS':
@@ -51,6 +50,7 @@ function CategoryGlyph({ category, isSettlement }) {
     case 'MOVIES':
       return <Film className={iconClass} strokeWidth={1.8} />;
     case 'TECH':
+    case 'BILLS':
       return <Zap className={iconClass} strokeWidth={1.8} />;
     case 'RENT':
       return <Home className={iconClass} strokeWidth={1.8} />;
@@ -75,6 +75,9 @@ export function FeedCard({
   onSettleMemberSplit,
   onSelectFriend,
   isPulsing = false,
+  focusFriendId = null,
+  isGreyedOut = false,
+  showDateBadge = false,
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -104,20 +107,57 @@ export function FeedCard({
         : friendsMap[expense.recipientId] || { id: expense.recipientId, name: 'Friend' }
       : null;
 
-  // Color numbers strictly green (positive/owed) and red (negative/you owe)
-  let amountText = formatRupees(expense.totalPaise);
+  // Main collapsed UI displays rounded integers; expanded view reveals exact decimals.
+  let amountText = formatRupees(expense.totalPaise, { rounded: true });
   let amountColor = 'text-white';
 
-  if (isRejectedOrVoided) {
+  if (focusFriendId) {
+    const friendSplit = (expense.splits || []).find((s) => s.memberId === focusFriendId);
+    const yourSplit = (expense.splits || []).find((s) => s.memberId === 'you');
+    let friendSharePaise = friendSplit?.amountPaise ?? 0;
+    let friendSignedImpact = 0;
+
+    if (isSettlement) {
+      friendSharePaise = expense.totalPaise;
+      amountText = formatRupees(friendSharePaise, { rounded: true });
+      amountColor = 'text-zinc-400';
+    } else if (expense.paidBy === 'you') {
+      friendSignedImpact = friendSharePaise;
+      amountText = formatRupees(friendSignedImpact, { signed: friendSignedImpact > 0, rounded: true });
+      amountColor =
+        isRejectedOrVoided || isGreyedOut || friendSplit?.isSettled
+          ? 'text-zinc-400'
+          : friendSignedImpact > 0
+            ? 'text-[#4ADE80]'
+            : 'text-zinc-400';
+    } else if (expense.paidBy === focusFriendId) {
+      const youOweShare = yourSplit?.amountPaise ?? 0;
+      friendSignedImpact = -youOweShare;
+      amountText = formatRupees(friendSignedImpact, { signed: youOweShare > 0, rounded: true });
+      amountColor =
+        isRejectedOrVoided || isGreyedOut || yourSplit?.isSettled
+          ? 'text-zinc-400'
+          : youOweShare > 0
+            ? 'text-[#F87171]'
+            : 'text-zinc-400';
+    } else {
+      amountText = formatRupees(friendSharePaise, { rounded: true });
+      amountColor = 'text-zinc-400';
+    }
+
+    if (isRejectedOrVoided) {
+      amountColor = 'text-zinc-500 line-through';
+    }
+  } else if (isRejectedOrVoided) {
     amountColor = 'text-zinc-500 line-through';
   } else if (isSettlement || allMembersSettled) {
     amountColor = 'text-zinc-400';
   } else if (!isSolo) {
     if (analysis.netImpactPaise > 0) {
-      amountText = formatRupees(analysis.netImpactPaise, { signed: true });
+      amountText = formatRupees(analysis.netImpactPaise, { signed: true, rounded: true });
       amountColor = 'text-[#4ADE80]';
     } else if (analysis.netImpactPaise < 0) {
-      amountText = formatRupees(analysis.netImpactPaise, { signed: true });
+      amountText = formatRupees(analysis.netImpactPaise, { signed: true, rounded: true });
       amountColor = 'text-[#F87171]';
     } else {
       amountColor = 'text-zinc-400';
@@ -135,7 +175,7 @@ export function FeedCard({
     <article
       className={`rounded-2xl border px-3.5 py-2.5 transition-colors hover:border-white/20 ${capsuleBorderClass} ${
         isPulsing ? 'animate-live-pulse' : ''
-      } ${isRejectedOrVoided ? 'opacity-50' : ''}`}
+      } ${isRejectedOrVoided ? 'opacity-50' : isGreyedOut ? 'opacity-45 grayscale' : ''}`}
     >
       {/* Collapsed Thinner Capsule: ONLY Heading + Status badge + Amount */}
       <div
@@ -175,6 +215,12 @@ export function FeedCard({
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-[#4ADE80]">
                 <Check className="h-2.5 w-2.5" />
                 Settled
+              </span>
+            )}
+
+            {showDateBadge && expense.date && (
+              <span className="shrink-0 rounded-full bg-white/[0.07] px-2 py-0.5 font-mono-num text-[10px] text-zinc-300">
+                {formatDateShort(expense.date)}
               </span>
             )}
           </div>

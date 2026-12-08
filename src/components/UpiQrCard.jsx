@@ -56,7 +56,7 @@ export function UpiQrCard({
       const qrObj = QRCode.create(selectedUri, { errorCorrectionLevel: 'M' });
       const decodedSegments = decodeQrSegmentsText(qrObj);
       if (decodedSegments !== selectedUri) {
-        const mismatchReason = 'Encoded QR bit-segments do not match selected UPI URI.';
+        const mismatchReason = 'Could not generate a valid UPI QR code.';
         setQrDataUrl('');
         setValidation({ valid: false, reason: mismatchReason });
         onQrValidated?.({ valid: false, reason: mismatchReason, uri: selectedUri });

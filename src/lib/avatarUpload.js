@@ -47,12 +47,10 @@ export function compressImageFile(file, size = 256, quality = 0.84) {
 }
 
 /**
- * Upload compressed gallery avatar to Supabase Storage bucket `avatars`.
+ * Upload an already-cropped avatar Blob/DataURL to Supabase Storage bucket `avatars`.
  * Falls back cleanly to a compact compressed Data URL if storage upload fails.
  */
-export async function uploadProfileAvatar(file, userId = null) {
-  const { blob, dataUrl } = await compressImageFile(file, 256, 0.82);
-
+export async function uploadCroppedAvatarBlob(blob, dataUrl, userId = null) {
   if (!supabase || !userId || !blob) {
     return dataUrl;
   }
@@ -76,4 +74,13 @@ export async function uploadProfileAvatar(file, userId = null) {
   } catch {
     return dataUrl;
   }
+}
+
+/**
+ * Upload compressed gallery avatar to Supabase Storage bucket `avatars`.
+ * Falls back cleanly to a compact compressed Data URL if storage upload fails.
+ */
+export async function uploadProfileAvatar(file, userId = null) {
+  const { blob, dataUrl } = await compressImageFile(file, 256, 0.82);
+  return uploadCroppedAvatarBlob(blob, dataUrl, userId);
 }

@@ -33,10 +33,10 @@ export function StoriesBar({
   let youPillText = 'All';
   if (overallNetPaise > 0) {
     youPillClass = 'bg-emerald-500/15 text-[#4ADE80]';
-    youPillText = formatRupees(overallNetPaise, { signed: true, compact: true });
+    youPillText = formatRupees(overallNetPaise, { signed: true, compact: true, rounded: true });
   } else if (overallNetPaise < 0) {
     youPillClass = 'bg-red-500/15 text-[#F87171]';
-    youPillText = formatRupees(overallNetPaise, { signed: true, compact: true });
+    youPillText = formatRupees(overallNetPaise, { signed: true, compact: true, rounded: true });
   }
 
   return (
@@ -93,11 +93,11 @@ export function StoriesBar({
           if (net > 0) {
             ringClass = 'border-2 border-[#4ADE80]/80';
             pillClass = 'bg-emerald-500/15 text-[#4ADE80]';
-            shareText = formatRupees(net, { signed: true });
+            shareText = formatRupees(net, { signed: true, rounded: true });
           } else if (net < 0) {
             ringClass = 'border-2 border-[#F87171]/80';
             pillClass = 'bg-red-500/15 text-[#F87171]';
-            shareText = formatRupees(net, { signed: true });
+            shareText = formatRupees(net, { signed: true, rounded: true });
           }
 
           return (

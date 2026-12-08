@@ -129,15 +129,14 @@ export function dispatchBrowserNotification(title, body) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (window.Notification.permission !== 'granted') return;
 
-  // Android Chrome requires ServiceWorkerRegistration.showNotification (new Notification throws TypeError)
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker.ready
       .then((reg) => {
         if (reg?.showNotification) {
           return reg.showNotification(title, {
             body,
-            icon: '/icon-192.png',
-            badge: '/icon-192.png',
+            icon: '/notification-icon.png',
+            badge: '/notification-badge.png',
             tag: 'outlays-live-alert',
           });
         }
@@ -147,7 +146,7 @@ export function dispatchBrowserNotification(title, body) {
         try {
           new window.Notification(title, {
             body,
-            icon: '/icon-192.png',
+            icon: '/notification-icon.png',
             tag: 'outlays-live-alert',
           });
         } catch {
@@ -160,7 +159,7 @@ export function dispatchBrowserNotification(title, body) {
   try {
     new window.Notification(title, {
       body,
-      icon: '/icon-192.png',
+      icon: '/notification-icon.png',
       tag: 'outlays-live-alert',
     });
   } catch {

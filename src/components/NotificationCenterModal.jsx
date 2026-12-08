@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, BellRing, CheckCheck, X } from 'lucide-react';
+import { IndianRupee, BellRing, CheckCheck, X } from 'lucide-react';
 import { formatRupees } from '../engine/ledger.js';
 
 /**
@@ -16,7 +16,6 @@ export function NotificationCenterModal({
   pushSupportState = 'supported',
   pushSubscribed = false,
   onEnableBrowserAlerts,
-  onSendTestPush = null,
 }) {
   if (!isOpen) return null;
 
@@ -53,16 +52,6 @@ export function NotificationCenterModal({
                   <span>Enable push</span>
                 </button>
               )}
-            {pushSubscribed && onSendTestPush && (
-              <button
-                type="button"
-                onClick={onSendTestPush}
-                className="inline-flex items-center gap-1 rounded-full border border-[#4ADE80]/30 bg-[#4ADE80]/10 px-3 py-1 text-xs font-medium text-[#4ADE80] hover:bg-[#4ADE80]/20"
-              >
-                <BellRing className="h-3 w-3" />
-                <span>Test push</span>
-              </button>
-            )}
             {unreadCount > 0 && (
               <button
                 type="button"
@@ -97,10 +86,12 @@ export function NotificationCenterModal({
           )}
           {notifications.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 p-10 text-center">
-              <Bell className="mx-auto h-6 w-6 text-zinc-600" />
+              <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#141518] text-zinc-400">
+                <IndianRupee className="h-5 w-5" />
+              </span>
               <p className="mt-2.5 text-sm font-semibold text-zinc-200">All caught up</p>
               <p className="mt-1 text-xs text-zinc-500">
-                Verification requests and settlements appear here.
+                Expense and settlement updates appear here.
               </p>
             </div>
           ) : (

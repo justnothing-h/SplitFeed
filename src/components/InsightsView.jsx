@@ -115,7 +115,7 @@ export function InsightsView({
             </span>
 
             <p className="mt-1.5 font-mono-num text-3xl font-bold tracking-tight text-white">
-              {formatRupees(categoryData.totalPersonalSpendPaise)}
+              {formatRupees(categoryData.totalPersonalSpendPaise, { rounded: true })}
             </p>
 
             <div className="mt-5 space-y-3.5">
@@ -129,7 +129,7 @@ export function InsightsView({
                     <div className="flex items-center justify-between text-sm">
                       <span className="font-medium text-zinc-200">{cat.label}</span>
                       <span className="font-mono-num font-semibold text-white">
-                        {formatRupees(cat.paise)}
+                        {formatRupees(cat.paise, { rounded: true })}
                       </span>
                     </div>
                     <div className="h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
@@ -174,7 +174,7 @@ export function InsightsView({
                       </span>
                     </div>
                     <span className="font-mono-num text-sm font-bold text-[#4ADE80]">
-                      +{formatRupees(row.netPaise)}
+                      +{formatRupees(row.netPaise, { rounded: true })}
                     </span>
                   </button>
                 ))
@@ -210,7 +210,7 @@ export function InsightsView({
                       </span>
                     </div>
                     <span className="font-mono-num text-sm font-semibold text-[#F87171]">
-                      {formatRupees(row.netPaise, { signed: true })}
+                      {formatRupees(row.netPaise, { signed: true, rounded: true })}
                     </span>
                   </button>
                 ))

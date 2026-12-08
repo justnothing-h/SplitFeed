@@ -5,6 +5,7 @@ import {
   splitEquallyPaise,
   splitByPercentagePaise,
   validateExactSplits,
+  recalculateExactSplitsAfterEdit,
   computeLedgerSummary,
   findPotentialDuplicate,
 } from './ledger.js';
@@ -19,37 +20,49 @@ describe('SplitFeed Integer Paise Engine', () => {
     expect(rupeesToPaise('')).toBe(0);
   });
 
-  it('formats paise into Indian Rupee strings cleanly', () => {
+  it('formats paise cleanly with exact decimals or rounded integers for main UI', () => {
     expect(formatRupees(120000)).toBe('₹1,200');
     expect(formatRupees(3334)).toBe('₹33.34');
+    expect(formatRupees(3334, { rounded: true })).toBe('₹33');
+    expect(formatRupees(6667, { signed: true, rounded: true })).toBe('+₹67');
+    expect(formatRupees(-3333, { signed: true, rounded: true })).toBe('-₹33');
     expect(formatRupees(45000, { signed: true })).toBe('+₹450');
     expect(formatRupees(-20000, { signed: true })).toBe('-₹200');
     expect(formatRupees(0)).toBe('₹0');
   });
 
-  it('distributes whole-rupee remainder cleanly on equal splits (₹100 / 3 -> 33, 33, 34)', () => {
+  it('distributes deterministic remainder paise on odd equal splits (₹100 / 3)', () => {
     const splits = splitEquallyPaise(10000, ['you', 'ashwani', 'vikash']);
     expect(splits).toEqual([
-      { memberId: 'you', amountPaise: 3300 },
-      { memberId: 'ashwani', amountPaise: 3300 },
-      { memberId: 'vikash', amountPaise: 3400 },
+      { memberId: 'you', amountPaise: 3334 },
+      { memberId: 'ashwani', amountPaise: 3333 },
+      { memberId: 'vikash', amountPaise: 3333 },
     ]);
     const total = splits.reduce((acc, s) => acc + s.amountPaise, 0);
     expect(total).toBe(10000);
+  });
 
-    const small = splitEquallyPaise(1000, ['you', 'ashwani', 'vikash']);
-    expect(small).toEqual([
-      { memberId: 'you', amountPaise: 300 },
-      { memberId: 'ashwani', amountPaise: 300 },
-      { memberId: 'vikash', amountPaise: 400 },
-    ]);
+  it('cascades remaining amount equally across unedited participants during exact split entry', () => {
+    const participants = ['you', 'f1', 'f2'];
+    const step1 = recalculateExactSplitsAfterEdit({
+      totalPaise: 10000,
+      participantIds: participants,
+      currentExactInputs: { you: '33.34', f1: '33.33', f2: '33.33' },
+      manuallyEditedMap: {},
+      editedMemberId: 'you',
+      rawValue: '40',
+    });
+    expect(step1.exactInputs).toEqual({ you: '40', f1: '30', f2: '30' });
 
-    const fractional = splitEquallyPaise(10001, ['you', 'ashwani', 'vikash']);
-    expect(fractional).toEqual([
-      { memberId: 'you', amountPaise: 3333 },
-      { memberId: 'ashwani', amountPaise: 3334 },
-      { memberId: 'vikash', amountPaise: 3334 },
-    ]);
+    const step2 = recalculateExactSplitsAfterEdit({
+      totalPaise: 10000,
+      participantIds: participants,
+      currentExactInputs: step1.exactInputs,
+      manuallyEditedMap: step1.manuallyEditedMap,
+      editedMemberId: 'f1',
+      rawValue: '25',
+    });
+    expect(step2.exactInputs).toEqual({ you: '40', f1: '25', f2: '35' });
   });
 
   it('splits by percentage using Hamilton largest-remainder method with exact sum', () => {

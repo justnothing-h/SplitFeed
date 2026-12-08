@@ -12,6 +12,7 @@ import {
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
+import { countsTowardBalance } from '../engine/immutableLedger.js';
 import {
   canApproveSettlementRequest,
   canCancelSettlementRequest,
@@ -104,12 +105,12 @@ export function FriendDrawer({
           </div>
         </div>
 
-        {/* Inline Remove Confirmation */}
+        {/* Inline Remove Guard / Confirmation (must settle remaining balance first) */}
         {confirmRemove && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.04] px-5 py-3">
             <p className="text-xs text-zinc-200">
               {net !== 0
-                ? `Unsettled balance (${formatRupees(Math.abs(net))}). Remove anyway?`
+                ? `Settle ${formatRupees(Math.abs(net))} remaining before unfriending.`
                 : `Remove ${friend.name}?`}
             </p>
             <div className="flex items-center gap-2">
@@ -120,13 +121,26 @@ export function FriendDrawer({
               >
                 Cancel
               </button>
-              <button
-                type="button"
-                onClick={() => onRemoveFriend?.(friend)}
-                className="rounded-full bg-white px-3 py-1 text-xs font-bold text-black hover:opacity-90"
-              >
-                Remove
-              </button>
+              {net !== 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmRemove(false);
+                    onSettleUp(friend, net);
+                  }}
+                  className="rounded-full bg-white px-3 py-1 text-xs font-bold text-black hover:opacity-90"
+                >
+                  Settle first
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onRemoveFriend?.(friend)}
+                  className="rounded-full bg-white px-3 py-1 text-xs font-bold text-black hover:opacity-90"
+                >
+                  Remove
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -146,20 +160,20 @@ export function FriendDrawer({
                 net > 0 ? 'text-[#4ADE80]' : net < 0 ? 'text-[#F87171]' : 'text-white'
               }`}
             >
-              {net === 0 ? '₹0' : formatRupees(net, { signed: true })}
+              {net === 0 ? '₹0' : formatRupees(net, { signed: true, rounded: true })}
             </p>
 
             {(grossReceivable > 0 || grossPayable > 0 || netSettled !== 0) && (
               <div className="mt-3 flex flex-wrap gap-x-5 gap-y-1 border-t border-white/[0.08] pt-3 font-mono-num text-xs text-zinc-400">
                 <span>
-                  Owed: <strong className="text-zinc-200">{formatRupees(grossReceivable)}</strong>
+                  Owed: <strong className="text-zinc-200">{formatRupees(grossReceivable, { rounded: true })}</strong>
                 </span>
                 <span>
-                  You owe: <strong className="text-zinc-200">{formatRupees(grossPayable)}</strong>
+                  You owe: <strong className="text-zinc-200">{formatRupees(grossPayable, { rounded: true })}</strong>
                 </span>
                 {netSettled !== 0 && (
                   <span>
-                    Settled: <strong className="text-zinc-200">{formatRupees(Math.abs(netSettled))}</strong>
+                    Settled: <strong className="text-zinc-200">{formatRupees(Math.abs(netSettled), { rounded: true })}</strong>
                   </span>
                 )}
               </div>
@@ -248,12 +262,12 @@ export function FriendDrawer({
               {net > 0 ? (
                 <>
                   <Handshake className="h-4 w-4" />
-                  <span>Settle ({formatRupees(net)})</span>
+                  <span>Settle ({formatRupees(net, { rounded: true })})</span>
                 </>
               ) : net < 0 ? (
                 <>
                   <Smartphone className="h-4 w-4" />
-                  <span>Pay ({formatRupees(Math.abs(net))})</span>
+                  <span>Pay ({formatRupees(Math.abs(net), { rounded: true })})</span>
                 </>
               ) : (
                 <span>Settled</span>
@@ -282,22 +296,42 @@ export function FriendDrawer({
               <p className="text-sm text-zinc-400">No shared entries yet.</p>
             </div>
           ) : (
-            sharedExpenses.map((exp) => (
-              <div key={exp.id}>
-                <p className="mb-1 px-1 font-mono-num text-[11px] text-zinc-500">
-                  {exp.date}
-                </p>
-                <FeedCard
-                  expense={exp}
-                  friendsMap={friendsMap}
-                  onEdit={onEditExpense}
-                  onDelete={onDeleteExpense}
-                  onVerifyEntry={onVerifyEntry}
-                  onSettleMemberSplit={onSettleMemberSplit}
-                  onSelectFriend={() => {}}
-                />
-              </div>
-            ))
+            sharedExpenses.map((exp) => {
+              const splits = exp.splits || [];
+              const friendSplit = splits.find((s) => s.memberId === friend.id);
+              const yourSplit = splits.find((s) => s.memberId === 'you');
+              const isActiveBilateralSplit =
+                net !== 0 &&
+                exp.type === 'split' &&
+                countsTowardBalance(exp) &&
+                ((exp.paidBy === 'you' &&
+                  friendSplit &&
+                  !friendSplit.isSettled &&
+                  (friendSplit.amountPaise || 0) > 0) ||
+                  (exp.paidBy === friend.id &&
+                    yourSplit &&
+                    !yourSplit.isSettled &&
+                    (yourSplit.amountPaise || 0) > 0));
+
+              return (
+                <div key={exp.id}>
+                  <p className="mb-1 px-1 font-mono-num text-[11px] text-zinc-500">
+                    {exp.date}
+                  </p>
+                  <FeedCard
+                    expense={exp}
+                    friendsMap={friendsMap}
+                    focusFriendId={friend.id}
+                    isGreyedOut={!isActiveBilateralSplit}
+                    onEdit={onEditExpense}
+                    onDelete={onDeleteExpense}
+                    onVerifyEntry={onVerifyEntry}
+                    onSettleMemberSplit={onSettleMemberSplit}
+                    onSelectFriend={() => {}}
+                  />
+                </div>
+              );
+            })
           )}
         </div>
       </div>
