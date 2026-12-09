@@ -126,11 +126,13 @@ export function OnboardingModal({
     setSaving(true);
     setError('');
     try {
+      const cleanedHandleSlug = (handle.trim() || displayName.trim())
+        .replace(/^@+/, '')
+        .toLowerCase()
+        .replace(/[^a-z0-9_]/g, '');
       const normalizedHandle = isEditing
         ? initialHandle || handle.trim()
-        : handle.trim().startsWith('@')
-          ? handle.trim().toLowerCase()
-          : `@${(handle.trim() || displayName.trim()).toLowerCase().replace(/[^a-z0-9_]/g, '')}`;
+        : `@${cleanedHandleSlug || 'user'}`;
 
       await onComplete({
         displayName: displayName.trim(),

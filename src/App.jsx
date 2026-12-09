@@ -11,6 +11,7 @@ import {
   Clock,
   CheckCircle2,
   XCircle,
+  Download,
 } from 'lucide-react';
 import { getLocalTodayISO } from './data/constants.js';
 import {
@@ -66,6 +67,10 @@ import {
   resolveBackNavigationStep,
   getActiveNavDepth,
 } from './lib/navigationHistory.js';
+import {
+  resolveCloudViewGate,
+  hasAuthCallbackParams,
+} from './lib/authHelpers.js';
 import {
   subscribeToOutlaysRealtime,
   getBrowserNotificationPermission,
@@ -140,6 +145,8 @@ export default function App() {
   const [session, setSession] = useState(null);
   const [cloudProfile, setCloudProfile] = useState(null);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [profileSyncedUserId, setProfileSyncedUserId] = useState(null);
+  const [profileLoadError, setProfileLoadError] = useState('');
   const [sqlSetupOpen, setSqlSetupOpen] = useState(false);
   const [sqlInitialTab, setSqlInitialTab] = useState('phase6');
   const [needsPhase3Migration, setNeedsPhase3Migration] = useState(false);
@@ -331,13 +338,18 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
 
-  const isMainShellReady = !(
-    dataMode === 'cloud' &&
-    isSupabaseConfigured &&
-    (authLoading ||
-      !session ||
-      (!sqlSetupOpen && !cloudSyncing && (!cloudProfile || !cloudProfile.onboarded)))
-  );
+  const cloudGate = resolveCloudViewGate({
+    dataMode,
+    isSupabaseConfigured,
+    authLoading,
+    session,
+    sqlSetupOpen,
+    profileSyncedUserId,
+    profileLoadError,
+    cloudProfile,
+  });
+
+  const isMainShellReady = cloudGate === 'main';
 
   useEffect(() => {
     if (!pendingQuickAdd || !isMainShellReady) return;
@@ -418,21 +430,44 @@ export default function App() {
     }
 
     let mounted = true;
+    const clearCallbackNoise = () => {
+      try {
+        if (!hasAuthCallbackParams(window.location.search, window.location.hash)) return;
+        const url = new URL(window.location.href);
+        const keptParams = new URLSearchParams();
+        if (url.searchParams.has('action')) {
+          keptParams.set('action', url.searchParams.get('action'));
+        }
+        const qs = keptParams.toString();
+        window.history.replaceState({}, document.title, url.pathname + (qs ? `?${qs}` : ''));
+      } catch {
+        // Ignore history API restrictions
+      }
+    };
+
     supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
-      setSession(data.session || null);
+      const active = data.session || null;
+      setSession(active);
       setAuthLoading(false);
+      if (active) {
+        clearCallbackNoise();
+      }
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession || null);
       if (!nextSession) {
         setCloudProfile(null);
+        setProfileSyncedUserId(null);
+        setProfileLoadError('');
         setCloudFriends([]);
         setCloudExpenses([]);
         setCloudNotifications([]);
         setCloudSettlementRequests([]);
         setRealtimeConnected(false);
+      } else {
+        clearCallbackNoise();
       }
     });
 
@@ -447,6 +482,7 @@ export default function App() {
     async (activeSession) => {
       if (!activeSession?.user?.id || !supabase) return;
       setCloudSyncing(true);
+      setProfileLoadError('');
       try {
         const profile = await fetchMyProfile(activeSession.user.id);
         const oauthAvatar =
@@ -463,6 +499,7 @@ export default function App() {
         } else {
           setCloudProfile(profile);
         }
+        setProfileSyncedUserId(activeSession.user.id);
 
         if (profile?.onboarded) {
           const claimed = await claimShadowProfiles();
@@ -496,7 +533,9 @@ export default function App() {
           setSqlInitialTab('phase2');
           setSqlSetupOpen(true);
         } else {
-          showToast('Sync Error', err.message || 'Could not sync with server.');
+          const msg = err?.message || 'Could not sync with server.';
+          setProfileLoadError(msg);
+          showToast('Sync Error', msg);
         }
       } finally {
         setCloudSyncing(false);
@@ -1491,32 +1530,61 @@ export default function App() {
     setExpenseModalOpen(true);
   };
 
-  // Gate 1: Auth loading splash in Cloud Mode
-  if (dataMode === 'cloud' && isSupabaseConfigured && authLoading) {
+  // Gate 1 & 2.5: Auth loading or initial account sync splash in Cloud Mode
+  if (cloudGate === 'connecting' || cloudGate === 'syncing') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-black">
+      <div className="flex min-h-screen items-center justify-center bg-black px-5">
         <div className="text-center">
           <h1 className="font-display text-3xl font-bold tracking-tight text-white">
             Outlays
           </h1>
-          <p className="mt-2 text-sm text-zinc-400">Connecting...</p>
+          <p className="mt-2 text-sm text-zinc-400">
+            {cloudGate === 'syncing' ? 'Loading your ledger...' : 'Connecting...'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Gate 2.6: Clean retry/recovery screen if initial profile fetch failed
+  if (cloudGate === 'sync_error') {
+    return (
+      <div className="flex min-h-[100dvh] items-center justify-center bg-black px-5">
+        <div className="ambient-card-neutral w-full max-w-sm rounded-[26px] p-6 text-center">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white">
+            Outlays
+          </h1>
+          <p className="mt-2 text-xs text-zinc-400">
+            {profileLoadError || 'Could not load your account right now.'}
+          </p>
+          <div className="mt-5 space-y-2.5">
+            <button
+              type="button"
+              onClick={() => syncCloudState(session)}
+              className="brutal-btn w-full rounded-full bg-white py-3 text-sm font-bold text-black hover:opacity-90"
+            >
+              Retry
+            </button>
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="w-full rounded-full border border-white/15 py-2.5 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+            >
+              Sign out
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   // Gate 2: Auth Screen when Cloud Mode is active and not logged in
-  if (dataMode === 'cloud' && isSupabaseConfigured && !session) {
+  if (cloudGate === 'auth') {
     return <AuthScreen />;
   }
 
   // Gate 3: Onboarding Screen if signed in & schema exists & profile missing or not onboarded yet
-  if (
-    isCloudActive &&
-    !sqlSetupOpen &&
-    !cloudSyncing &&
-    (!cloudProfile || !cloudProfile.onboarded)
-  ) {
+  if (cloudGate === 'onboarding') {
     return (
       <OnboardingModal
         userId={session.user.id}
