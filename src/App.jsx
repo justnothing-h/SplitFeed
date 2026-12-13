@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   XCircle,
   Download,
+  Check,
 } from 'lucide-react';
 import { getLocalTodayISO } from './data/constants.js';
 import {
@@ -32,6 +33,8 @@ import {
   reconcileSettledSplitsForFriend,
   sortFriendsByBalanceAmount,
   getFirstName,
+  filterStoryEntriesForFriend,
+  MONTHLY_REMINDER_LIMIT,
 } from './engine/immutableLedger.js';
 import {
   SETTLEMENT_REQ_STATUS,
@@ -55,12 +58,13 @@ import {
   saveCloudExpense,
   deleteCloudExpense,
   verifyCloudSharedEntry,
-  settleCloudSplitMember,
   saveCloudMyUpiId,
   saveCloudFriendUpiId,
   fetchCloudSettlementRequests,
   createCloudSettlementRequest,
   respondCloudSettlementRequest,
+  fetchMonthlyReminderQuota,
+  sendCloudSettlementReminder,
   isSchemaMissingError,
 } from './lib/cloudAdapter.js';
 import {
@@ -104,6 +108,7 @@ const STORAGE_KEYS = {
   EXPENSES: 'outlays_expenses_v2',
   NOTIFICATIONS: 'outlays_notifications_v2',
   SETTLEMENT_REQUESTS: 'outlays_settlement_requests_v2',
+  REMINDERS: 'outlays_reminder_log_v1',
 };
 
 const EMPTY_USER = {
@@ -188,9 +193,18 @@ export default function App() {
 
   // Navigation & filter state
   const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'friends'
-  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'SOLO' | 'SPLIT' | 'SETTLEMENTS'
+  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'PENDING' | 'SPLIT' | 'SOLO'
+  const [showSettledExpenses, setShowSettledExpenses] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerFriendId, setDrawerFriendId] = useState(null);
+  const [cloudReminderQuota, setCloudReminderQuota] = useState({
+    used: 0,
+    remaining: MONTHLY_REMINDER_LIMIT,
+    limit: MONTHLY_REMINDER_LIMIT,
+  });
+  const [localReminderTimestamps, setLocalReminderTimestamps] = useState(() =>
+    loadFromStorage(STORAGE_KEYS.REMINDERS, () => [])
+  );
 
   // Modals & notifications
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -412,6 +426,17 @@ export default function App() {
     }
   }, [localSettlementRequests]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.REMINDERS,
+        JSON.stringify(localReminderTimestamps)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [localReminderTimestamps]);
+
   const showToast = useCallback((header, message) => {
     setToast({ id: Date.now(), header, message });
   }, []);
@@ -509,9 +534,10 @@ export default function App() {
               `Linked ${claimed} shared friend record${claimed > 1 ? 's' : ''} to your account.`
             );
           }
-          const [ledger, notifs] = await Promise.all([
+          const [ledger, notifs, quota] = await Promise.all([
             fetchCloudLedger(activeSession.user.id),
             fetchCloudNotifications(activeSession.user.id),
+            fetchMonthlyReminderQuota(),
           ]);
           const reqResult = await fetchCloudSettlementRequests(
             activeSession.user.id,
@@ -521,6 +547,7 @@ export default function App() {
           setCloudExpenses(ledger.expenses);
           setNeedsPhase3Migration(Boolean(ledger.needsPhase3Migration));
           setCloudNotifications(notifs);
+          setCloudReminderQuota(quota);
           setCloudSettlementRequests(reqResult.requests);
           setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
           syncExistingPushSubscription(activeSession.user.id).then((synced) => {
@@ -680,9 +707,10 @@ export default function App() {
     return expenses.filter((exp) => {
       const analysis = analyzeExpenseForYou(exp);
       const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
+      // Settled expenses stay tucked aside unless the nav-bar Settled toggle is turned on
+      if (isSettled) return false;
       if (filterType === 'SOLO' && analysis.kind !== 'solo') return false;
       if (filterType === 'SPLIT' && analysis.kind !== 'split') return false;
-      if (filterType === 'SETTLEMENTS' && !isSettled) return false;
       if (
         filterType === 'PENDING' &&
         exp.verificationStatus !== ENTRY_VERIFICATION.PENDING &&
@@ -702,6 +730,45 @@ export default function App() {
       return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
     });
   }, [expenses, filterType, searchQuery, friendsMap]);
+
+  const settledExpensesList = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return expenses
+      .filter((exp) => {
+        const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
+        if (!isSettled) return false;
+        if (!q) return true;
+        const titleMatch = (exp.title || '').toLowerCase().includes(q);
+        const catMatch = (exp.category || '').toLowerCase().includes(q);
+        const payerName =
+          exp.paidBy === 'you' ? 'you' : (friendsMap[exp.paidBy]?.name || '').toLowerCase();
+        const splitFriendMatch = (exp.splits || []).some((s) =>
+          (friendsMap[s.memberId]?.name || '').toLowerCase().includes(q)
+        );
+        return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
+      })
+      .sort((a, b) => {
+        if ((b.date || '') !== (a.date || '')) return (b.date || '').localeCompare(a.date || '');
+        return (b.createdAt || 0) - (a.createdAt || 0);
+      });
+  }, [expenses, searchQuery, friendsMap]);
+
+  const localReminderQuota = useMemo(() => {
+    const now = new Date();
+    const curMonth = now.getMonth();
+    const curYear = now.getFullYear();
+    const used = (localReminderTimestamps || []).filter((ts) => {
+      const d = new Date(ts);
+      return d.getMonth() === curMonth && d.getFullYear() === curYear;
+    }).length;
+    return {
+      used,
+      remaining: Math.max(0, MONTHLY_REMINDER_LIMIT - used),
+      limit: MONTHLY_REMINDER_LIMIT,
+    };
+  }, [localReminderTimestamps]);
+
+  const activeReminderQuota = isCloudActive ? cloudReminderQuota : localReminderQuota;
 
   const sortedFriends = useMemo(
     () => sortFriendsByBalanceAmount(friends, ledgerSummary.byFriend),
@@ -730,18 +797,7 @@ export default function App() {
   const activeDrawerFriend = drawerFriendId ? friendsMap[drawerFriendId] : null;
   const activeDrawerExpenses = useMemo(() => {
     if (!drawerFriendId) return [];
-    return [...expenses]
-      .filter((exp) => {
-        if (exp.type === 'settlement') {
-          return exp.paidBy === drawerFriendId || exp.recipientId === drawerFriendId;
-        }
-        if (exp.paidBy === drawerFriendId) return true;
-        return (exp.splits || []).some((s) => s.memberId === drawerFriendId);
-      })
-      .sort((a, b) => {
-        if (b.date !== a.date) return b.date.localeCompare(a.date);
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      });
+    return filterStoryEntriesForFriend(expenses, drawerFriendId);
   }, [drawerFriendId, expenses]);
 
   // Handlers
@@ -1007,7 +1063,7 @@ export default function App() {
     }
   };
 
-  // Settle overall (2-step request) OR individual split member share
+  // Settle overall OR individual split-member share (always asks counterparty verification first)
   const handleConfirmSettle = async ({
     friend,
     netPaise,
@@ -1019,95 +1075,7 @@ export default function App() {
     splitMemberId = null,
   }) => {
     const methodLabel = method === 'upi' ? 'UPI' : 'Cash';
-
-    // Individual split-member settlement (e.g. settling Harshit's ₹30 share independently)
-    if (sourceExpenseId && splitMemberId) {
-      if (isCloudActive && session?.user?.id) {
-        try {
-          setCloudSyncing(true);
-          await settleCloudSplitMember({
-            expenseId: sourceExpenseId,
-            memberId: splitMemberId,
-            method,
-            utr: upiRef || txRef || null,
-          });
-          const ledger = await fetchCloudLedger(session.user.id);
-          setCloudFriends(ledger.friends);
-          setCloudExpenses(ledger.expenses);
-          setSettleTarget(null);
-          triggerPulse(sourceExpenseId, [friend.id]);
-          triggerPushDispatch();
-          showToast(
-            'Share Settled',
-            `${getFirstName(splitMemberId === 'you' ? 'You' : friend.name)} settled ${formatRupees(settlePaise)}`
-          );
-        } catch (err) {
-          if (isSchemaMissingError(err)) {
-            setSqlInitialTab('phase7');
-            setSqlSetupOpen(true);
-          } else {
-            showToast('Settlement Failed', err.message || 'Could not settle split share.');
-          }
-        } finally {
-          setCloudSyncing(false);
-        }
-        return;
-      }
-
-      const memberName = splitMemberId === 'you' ? 'You' : getFirstName(friend.name);
-      const payerActor = splitMemberId === 'you' ? 'you' : friend.id;
-      const recipientActor = splitMemberId === 'you' ? friend.id : 'you';
-      const nowTime = new Date().toLocaleTimeString('en-US', {
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: true,
-      });
-      const settlementEntry = {
-        id: `settle-${Date.now()}`,
-        title: `${memberName} settled share`,
-        category: 'SETTLED',
-        type: 'settlement',
-        date: getLocalTodayISO(),
-        time: nowTime,
-        createdAt: Date.now(),
-        paidBy: payerActor,
-        recipientId: recipientActor,
-        totalPaise: settlePaise,
-        splitMode: 'exact',
-        splits: [],
-        verificationStatus: ENTRY_VERIFICATION.VERIFIED,
-        isLocked: true,
-      };
-      const settledNow = Date.now();
-      setLocalExpenses((prev) => [
-        settlementEntry,
-        ...prev.map((exp) =>
-          exp.id === sourceExpenseId
-            ? {
-                ...exp,
-                splits: (exp.splits || []).map((s) =>
-                  s.memberId === splitMemberId ? { ...s, isSettled: true, settledAt: settledNow } : s
-                ),
-                auditLogs: [
-                  ...(exp.auditLogs || []),
-                  {
-                    id: `aud-settle-${settledNow}`,
-                    action: 'settled',
-                    actorName: memberName,
-                    summaryText: `${memberName} settled ${formatRupees(settlePaise)} (${methodLabel}) • ${nowTime}`,
-                    newTotalPaise: settlePaise,
-                    createdAt: settledNow,
-                  },
-                ],
-              }
-            : exp
-        ),
-      ]);
-      setSettleTarget(null);
-      triggerPulse(sourceExpenseId, [friend.id]);
-      showToast('Share Settled', `${memberName} · ${formatRupees(settlePaise)}`);
-      return;
-    }
+    const isPerSplit = Boolean(sourceExpenseId && splitMemberId);
 
     const check = canInitiateTwoStepSettlement({
       friend,
@@ -1121,7 +1089,7 @@ export default function App() {
       return;
     }
 
-    const payerIsYou = netPaise < 0;
+    const payerIsYou = isPerSplit ? splitMemberId === 'you' : netPaise < 0;
 
     if (isCloudActive && session?.user?.id) {
       try {
@@ -1133,17 +1101,21 @@ export default function App() {
           payerIsYou,
           txRef: txRef || null,
           utr: upiRef || null,
-          note: `${methodLabel} 2-step settlement request`,
+          note: isPerSplit
+            ? `${methodLabel} split settlement verification`
+            : `${methodLabel} 2-step settlement request`,
+          sourceExpenseId: isPerSplit ? sourceExpenseId : null,
+          splitMemberId: isPerSplit ? splitMemberId : null,
         });
         const reqResult = await fetchCloudSettlementRequests(session.user.id, friends);
         setCloudSettlementRequests(reqResult.requests);
         setNeedsPhase5Migration(Boolean(reqResult.needsPhase5Migration));
         setSettleTarget(null);
-        triggerPulse(null, [friend.id]);
+        triggerPulse(sourceExpenseId || null, [friend.id]);
         triggerPushDispatch();
         showToast(
-          'Settlement Requested',
-          `Requested ${formatRupees(settlePaise)} (${methodLabel}). Balance updates once ${friend.name} approves.`
+          'Verification Requested',
+          `Sent ${formatRupees(settlePaise)} (${methodLabel}) request to ${friend.name}. Settles once verified.`
         );
       } catch (err) {
         if (isSchemaMissingError(err)) {
@@ -1169,6 +1141,8 @@ export default function App() {
       method,
       txRef,
       utr: upiRef,
+      sourceExpenseId: isPerSplit ? sourceExpenseId : null,
+      splitMemberId: isPerSplit ? splitMemberId : null,
       status: SETTLEMENT_REQ_STATUS.PENDING_COUNTERPARTY,
       createdAt: Date.now(),
     };
@@ -1178,10 +1152,10 @@ export default function App() {
       {
         id: `notif-${Date.now()}`,
         actorName: user.name,
-        expenseId: null,
+        expenseId: isPerSplit ? sourceExpenseId : null,
         action: 'settled',
-        title: '⏳ Step 1 Settlement Requested',
-        message: `Sent ${formatRupees(settlePaise)} (${methodLabel}) request to ${friend.name}. Awaiting Step 2 approval.`,
+        title: 'Settlement Verification Requested',
+        message: `Sent ${formatRupees(settlePaise)} (${methodLabel}) verification request to ${friend.name}.`,
         amountPaise: settlePaise,
         isRead: false,
         createdAt: Date.now(),
@@ -1189,10 +1163,10 @@ export default function App() {
       ...prev,
     ]);
     setSettleTarget(null);
-    triggerPulse(null, [friend.id]);
+    triggerPulse(sourceExpenseId || null, [friend.id]);
     showToast(
-      'Settlement Requested',
-      `Waiting for ${friend.name}'s approval for ${formatRupees(settlePaise)}.`
+      'Verification Requested',
+      `Waiting for ${friend.name}'s verification for ${formatRupees(settlePaise)}.`
     );
   };
 
@@ -1315,16 +1289,46 @@ export default function App() {
           : item
       )
     );
-    setLocalExpenses((prev) =>
-      reconcileSettledSplitsForFriend({
-        expenses: [settlement, ...prev],
-        friendId: friend.id,
-        payerActor: req.payerActor,
-        recipientActor: req.recipientActor,
-        amountPaise: req.amountPaise,
-        summaryText: `Settled ${formatRupees(req.amountPaise)} (${methodLabel}) • ${formattedTime}`,
-      })
-    );
+    if (req.sourceExpenseId && req.splitMemberId) {
+      const settledNow = Date.now();
+      setLocalExpenses((prev) => [
+        settlement,
+        ...prev.map((exp) =>
+          exp.id === req.sourceExpenseId
+            ? {
+                ...exp,
+                splits: (exp.splits || []).map((s) =>
+                  s.memberId === req.splitMemberId
+                    ? { ...s, isSettled: true, settledAt: settledNow, settlementExpenseId: settlement.id }
+                    : s
+                ),
+                auditLogs: [
+                  ...(exp.auditLogs || []),
+                  {
+                    id: `aud-settle-${settledNow}`,
+                    action: 'settled',
+                    actorName: approverName,
+                    summaryText: `Settled ${formatRupees(req.amountPaise)} (${methodLabel}) • ${formattedTime}`,
+                    newTotalPaise: req.amountPaise,
+                    createdAt: settledNow,
+                  },
+                ],
+              }
+            : exp
+        ),
+      ]);
+    } else {
+      setLocalExpenses((prev) =>
+        reconcileSettledSplitsForFriend({
+          expenses: [settlement, ...prev],
+          friendId: friend.id,
+          payerActor: req.payerActor,
+          recipientActor: req.recipientActor,
+          amountPaise: req.amountPaise,
+          summaryText: `Settled ${formatRupees(req.amountPaise)} (${methodLabel}) • ${formattedTime}`,
+        })
+      );
+    }
     setLocalNotifications((prev) => [
       {
         id: `notif-${Date.now()}`,
@@ -1343,6 +1347,54 @@ export default function App() {
     showToast(
       '✅ 2-STEP SETTLEMENT APPROVED',
       `Both parties approved ${formatRupees(req.amountPaise)} with ${friend.name}.`
+    );
+  };
+
+  const handleNotifyFriend = async (friend, customMessage = '') => {
+    if (!friend) return;
+    if (isCloudActive && session?.user?.id) {
+      const res = await sendCloudSettlementReminder({
+        friendId: friend.id,
+        customMessage,
+      });
+      setCloudReminderQuota({
+        used: Number(res?.used) || 0,
+        remaining: Number(res?.remaining ?? 0),
+        limit: Number(res?.limit) || MONTHLY_REMINDER_LIMIT,
+      });
+      triggerPushDispatch();
+      showToast(
+        'Notification Sent',
+        `Reminded ${getFirstName(friend.name)} (${res?.remaining ?? 0}/${res?.limit || MONTHLY_REMINDER_LIMIT} left this month).`
+      );
+      return;
+    }
+
+    if (localReminderQuota.remaining <= 0) {
+      throw new Error(`Monthly limit reached (${MONTHLY_REMINDER_LIMIT}/${MONTHLY_REMINDER_LIMIT} reminders used this month).`);
+    }
+    const nowTs = Date.now();
+    setLocalReminderTimestamps((prev) => [...prev, nowTs]);
+    setLocalNotifications((prev) => [
+      {
+        id: `notif-rem-${nowTs}`,
+        actorName: user.name,
+        expenseId: null,
+        action: 'reminder',
+        title: 'Settlement Reminder',
+        message: customMessage
+          ? `${user.name}: ${customMessage}`
+          : `${user.name} sent a payment settlement reminder to ${getFirstName(friend.name)}.`,
+        amountPaise: Math.abs(ledgerSummary.byFriend[friend.id]?.netPaise ?? 0),
+        isRead: false,
+        createdAt: nowTs,
+      },
+      ...prev,
+    ]);
+    const nextRemaining = Math.max(0, localReminderQuota.remaining - 1);
+    showToast(
+      'Notification Sent',
+      `Reminded ${getFirstName(friend.name)} (${nextRemaining}/${MONTHLY_REMINDER_LIMIT} left this month).`
     );
   };
 
@@ -1721,6 +1773,30 @@ export default function App() {
 
         {/* Main Adaptive Shell */}
         <div className="relative flex min-h-[100dvh] w-full flex-1 flex-col bg-black sm:max-w-xl md:max-w-2xl sm:min-h-[calc(100dvh-2rem)] sm:rounded-[28px] sm:border sm:border-white/[0.08] lg:min-h-[calc(100dvh-3rem)]">
+          {/* Desktop Top Utility Bar with Settled Toggle on Right */}
+          <div className="hidden lg:flex items-center justify-between border-b border-white/[0.08] px-5 py-3">
+            <span className="font-display text-sm font-semibold text-zinc-400">
+              {activeTab === 'feed'
+                ? 'Ledger'
+                : activeTab === 'insights'
+                  ? 'Insights'
+                  : 'Friends'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setShowSettledExpenses((prev) => !prev)}
+              aria-pressed={showSettledExpenses}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                showSettledExpenses
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:border-white/30 hover:text-white'
+              }`}
+            >
+              <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
+              <span>Settled ({settledExpensesList.length})</span>
+            </button>
+          </div>
+
           {/* Mobile & Tablet Header */}
           <header className="safe-top sticky top-0 z-20 flex items-center justify-between bg-black/95 px-5 pb-3.5 backdrop-blur-md sm:rounded-t-[28px] lg:hidden">
             <h1 className="font-display text-2xl font-bold tracking-tight leading-none text-white">
@@ -1728,6 +1804,21 @@ export default function App() {
             </h1>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowSettledExpenses((prev) => !prev)}
+                aria-pressed={showSettledExpenses}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                  showSettledExpenses
+                    ? 'border-white bg-white text-black'
+                    : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:text-white'
+                }`}
+                title="Toggle settled expenses"
+              >
+                <Check className="h-3 w-3" strokeWidth={2.5} />
+                <span>Settled</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setNotifModalOpen(true)}
@@ -1766,6 +1857,7 @@ export default function App() {
             activeFriendId={drawerFriendId}
             pulsingFriendIds={pulsingFriendIds}
             onSelectFriend={(fid) => setDrawerFriendId(fid)}
+            onOpenProfile={() => setEditProfileOpen(true)}
             onResetFilter={() => {
               setDrawerFriendId(null);
               setActiveTab('feed');
@@ -1912,7 +2004,6 @@ export default function App() {
                     {[
                       { id: 'ALL', label: 'All' },
                       { id: 'PENDING', label: 'Pending' },
-                      { id: 'SETTLEMENTS', label: 'Settled' },
                       { id: 'SPLIT', label: 'Split' },
                       { id: 'SOLO', label: 'Solo' },
                     ].map((pill) => {
@@ -1956,6 +2047,48 @@ export default function App() {
                   </div>
                 </section>
 
+                {/* Settled Expenses Section (shown ONLY when Settled toggle in nav bar right side is ON) */}
+                {showSettledExpenses && (
+                  <section aria-label="Settled Expenses" className="mt-4 space-y-2.5 px-4">
+                    <div className="flex items-center justify-between px-1">
+                      <span className="font-display text-xs font-semibold uppercase tracking-wider text-[#4ADE80]">
+                        Settled Expenses ({settledExpensesList.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowSettledExpenses(false)}
+                        className="text-xs text-zinc-400 hover:text-white"
+                      >
+                        Hide
+                      </button>
+                    </div>
+                    {settledExpensesList.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-white/10 p-5 text-center text-xs text-zinc-500">
+                        No settled expenses yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {settledExpensesList.map((expense) => (
+                          <FeedCard
+                            key={expense.id}
+                            expense={expense}
+                            friendsMap={friendsMap}
+                            pendingRequests={pendingSettlementRequests}
+                            showDateBadge
+                            isPulsing={pulsingExpenseIds.includes(expense.id)}
+                            onEdit={openEditExpense}
+                            onDelete={handleDeleteExpense}
+                            onVerifyEntry={handleVerifyEntry}
+                            onSettleMemberSplit={handleSettleMemberSplit}
+                            onRespondSettlementRequest={handleRespondSettlementRequest}
+                            onSelectFriend={(fid) => setDrawerFriendId(fid)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                )}
+
                 {/* Pinned Verification Requests (shown at top until Verified or Declined) */}
                 {topVerificationExpenses.length > 0 && (
                   <section aria-label="Pending Verifications" className="mt-4 space-y-2.5 px-4">
@@ -1968,12 +2101,14 @@ export default function App() {
                           key={expense.id}
                           expense={expense}
                           friendsMap={friendsMap}
+                          pendingRequests={pendingSettlementRequests}
                           showDateBadge
                           isPulsing={pulsingExpenseIds.includes(expense.id)}
                           onEdit={openEditExpense}
                           onDelete={handleDeleteExpense}
                           onVerifyEntry={handleVerifyEntry}
                           onSettleMemberSplit={handleSettleMemberSplit}
+                          onRespondSettlementRequest={handleRespondSettlementRequest}
                           onSelectFriend={(fid) => setDrawerFriendId(fid)}
                         />
                       ))}
@@ -2013,11 +2148,13 @@ export default function App() {
                               key={expense.id}
                               expense={expense}
                               friendsMap={friendsMap}
+                              pendingRequests={pendingSettlementRequests}
                               isPulsing={pulsingExpenseIds.includes(expense.id)}
                               onEdit={openEditExpense}
                               onDelete={handleDeleteExpense}
                               onVerifyEntry={handleVerifyEntry}
                               onSettleMemberSplit={handleSettleMemberSplit}
+                              onRespondSettlementRequest={handleRespondSettlementRequest}
                               onSelectFriend={(fid) => setDrawerFriendId(fid)}
                             />
                           ))}
@@ -2208,10 +2345,9 @@ export default function App() {
         onVerifyEntry={handleVerifyEntry}
         onSettleMemberSplit={handleSettleMemberSplit}
         onRemoveFriend={handleRemoveFriend}
-        onLogWithFriend={(fid) => {
-          setDrawerFriendId(null);
-          openNewExpense(fid);
-        }}
+        onNotifyFriend={handleNotifyFriend}
+        reminderQuota={activeReminderQuota}
+        isCloudActive={isCloudActive}
         onEditExpense={(exp) => {
           setDrawerFriendId(null);
           openEditExpense(exp);

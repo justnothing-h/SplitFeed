@@ -10,6 +10,8 @@ export const ENTRY_VERIFICATION = Object.freeze({
   VOIDED: 'voided',
 });
 
+export const MONTHLY_REMINDER_LIMIT = 15;
+
 /**
  * Extract first name cleanly for compact story bubbles.
  */
@@ -44,6 +46,35 @@ export function isExpenseFullySettled(expense) {
     (s) => s.memberId !== expense.paidBy && (s.amountPaise || 0) > 0
   );
   return nonPayerSplits.length > 0 && nonPayerSplits.every((s) => Boolean(s.isSettled));
+}
+
+/**
+ * Filter entries for a friend's Story drawer:
+ * Only entries where payer is either 'you' (involving this friend) or the friend itself.
+ * Entries where a third party paid are excluded from this friend's story.
+ */
+export function filterStoryEntriesForFriend(expenses, friendId) {
+  if (!Array.isArray(expenses) || !friendId) return [];
+  return [...expenses]
+    .filter((exp) => {
+      if (exp.type === 'settlement') {
+        return (
+          (exp.paidBy === 'you' && exp.recipientId === friendId) ||
+          (exp.paidBy === friendId && exp.recipientId === 'you')
+        );
+      }
+      if (exp.paidBy === friendId) {
+        return true;
+      }
+      if (exp.paidBy === 'you') {
+        return (exp.splits || []).some((s) => s.memberId === friendId);
+      }
+      return false;
+    })
+    .sort((a, b) => {
+      if ((b.date || '') !== (a.date || '')) return (b.date || '').localeCompare(a.date || '');
+      return (b.createdAt || 0) - (a.createdAt || 0);
+    });
 }
 
 /**

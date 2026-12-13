@@ -58,6 +58,18 @@ export function OnboardingModal({
   const [handleState, setHandleState] = useState('idle'); // 'idle' | 'checking' | 'available' | 'taken'
 
   useEffect(() => {
+    setDisplayName(initialName || '');
+  }, [initialName]);
+
+  useEffect(() => {
+    setPhone(initialPhone || '');
+  }, [initialPhone]);
+
+  useEffect(() => {
+    setUpiId(initialUpiId || '');
+  }, [initialUpiId]);
+
+  useEffect(() => {
     if (!isCloudActive || isEditing) {
       setHandleState('idle');
       return;
@@ -147,6 +159,7 @@ export function OnboardingModal({
       });
     } catch (err) {
       setError(err.message || 'Failed to save profile.');
+    } finally {
       setSaving(false);
     }
   };
@@ -233,14 +246,19 @@ export function OnboardingModal({
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-400">
+              <label htmlFor="outlays-profile-name" className="mb-1 block text-xs font-medium text-zinc-400">
                 Name
               </label>
               <input
+                id="outlays-profile-name"
                 type="text"
+                autoComplete="name"
                 placeholder="Your name"
                 value={displayName}
-                onChange={(e) => setDisplayName(e.target.value)}
+                onChange={(e) => {
+                  setDisplayName(e.target.value);
+                  if (error) setError('');
+                }}
                 required
                 className="w-full rounded-xl border border-white/[0.08] bg-[#141518] px-3 py-2 text-sm text-white focus:border-white/30 focus:outline-none"
               />

@@ -12,6 +12,8 @@ import {
   getEntryMutationPermissions,
   hasMemberVerifiedShare,
   reconcileSettledSplitsForFriend,
+  filterStoryEntriesForFriend,
+  MONTHLY_REMINDER_LIMIT,
 } from './immutableLedger.js';
 
 describe('Outlays Immutable Mutual Verification Engine', () => {
@@ -240,5 +242,63 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
     const reconciledOrig = updated.find((e) => e.id === 'exp-10');
     expect(isExpenseFullySettled(reconciledOrig)).toBe(true);
     expect(reconciledOrig.auditLogs.length).toBe(1);
+  });
+
+  it('filters friend story entries strictly to entries paid by you or the friend itself', () => {
+    const entries = [
+      {
+        id: 'paid-by-you',
+        type: 'split',
+        date: '2026-12-10',
+        paidBy: 'you',
+        splits: [
+          { memberId: 'you', amountPaise: 5000 },
+          { memberId: 'f1', amountPaise: 5000 },
+        ],
+      },
+      {
+        id: 'paid-by-friend',
+        type: 'split',
+        date: '2026-12-09',
+        paidBy: 'f1',
+        splits: [
+          { memberId: 'you', amountPaise: 4000 },
+          { memberId: 'f1', amountPaise: 4000 },
+        ],
+      },
+      {
+        id: 'paid-by-third-party',
+        type: 'split',
+        date: '2026-12-11',
+        paidBy: 'f2',
+        splits: [
+          { memberId: 'you', amountPaise: 3000 },
+          { memberId: 'f1', amountPaise: 3000 },
+          { memberId: 'f2', amountPaise: 3000 },
+        ],
+      },
+      {
+        id: 'bilateral-settlement',
+        type: 'settlement',
+        date: '2026-12-12',
+        paidBy: 'f1',
+        recipientId: 'you',
+      },
+      {
+        id: 'other-settlement',
+        type: 'settlement',
+        date: '2026-12-12',
+        paidBy: 'f2',
+        recipientId: 'you',
+      },
+    ];
+
+    const f1Story = filterStoryEntriesForFriend(entries, 'f1');
+    expect(f1Story.map((e) => e.id)).toEqual([
+      'bilateral-settlement',
+      'paid-by-you',
+      'paid-by-friend',
+    ]);
+    expect(MONTHLY_REMINDER_LIMIT).toBe(15);
   });
 });

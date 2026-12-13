@@ -468,7 +468,11 @@ export function SettleUpModal({
                     className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-[#4ADE80] py-3 text-sm font-bold text-black hover:opacity-90"
                   >
                     <Check className="h-4 w-4" />
-                    <span>Mark {formatRupees(settlePaise)} Settled</span>
+                    <span>
+                      {sourceExpenseId
+                        ? `Request Verification (${formatRupees(settlePaise)})`
+                        : `Mark ${formatRupees(settlePaise)} Settled`}
+                    </span>
                   </button>
                 </div>
               )}
@@ -477,18 +481,27 @@ export function SettleUpModal({
 
           {/* Primary Settle CTA */}
           {(method === 'cash' || (upiStepComplete && !showAppPrompt)) && (
-            <button
-              type="button"
-              disabled={!isValidAmount || (method === 'cash' && !cashConfirmed)}
-              onClick={handlePrimarySettleClick}
-              className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
-            >
-              <span>
-                {method === 'upi' && youOweFriend
-                  ? `Settle ${formatRupees(settlePaise)}`
-                  : `Confirm ${formatRupees(settlePaise)}`}
-              </span>
-            </button>
+            <div className="space-y-2">
+              {sourceExpenseId && (
+                <p className="text-center text-xs text-zinc-400">
+                  Sends a settlement verification request to {firstName} before marking this share settled.
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={!isValidAmount || (method === 'cash' && !cashConfirmed)}
+                onClick={handlePrimarySettleClick}
+                className="brutal-btn flex w-full items-center justify-center gap-2 rounded-full bg-white py-3.5 text-base font-bold text-black transition-opacity disabled:opacity-35"
+              >
+                <span>
+                  {method === 'upi' && youOweFriend
+                    ? `Settle ${formatRupees(settlePaise)}`
+                    : sourceExpenseId
+                      ? `Request Verification · ${formatRupees(settlePaise)}`
+                      : `Confirm ${formatRupees(settlePaise)}`}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>

@@ -3,6 +3,7 @@ import {
   mapCloudDataToLedger,
   addCloudFriend,
   buildSaveExpenseRpcPayload,
+  mapCloudSettlementRequests,
 } from './cloudAdapter.js';
 import { computeLedgerSummary } from '../engine/ledger.js';
 
@@ -186,5 +187,51 @@ describe('Cloud Adapter Bidirectional Shadow-to-User Mapping', () => {
       note: '  Birthday treat  ',
     });
     expect(withNotePayload.p_note).toBe('Birthday treat');
+  });
+
+  it('prefers live linked_profile.display_name over stale friends.name and maps per-split settlement requests', () => {
+    const me = '11111111-1111-1111-1111-111111111111';
+    const friendUid = '22222222-2222-2222-2222-222222222222';
+    const friendRowId = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+
+    const mapped = mapCloudDataToLedger(
+      me,
+      [
+        {
+          id: friendRowId,
+          name: 'Old Name',
+          contact_value: '@old',
+          linked_user_id: friendUid,
+          linked_profile: {
+            display_name: 'Updated Name',
+            avatar_url: null,
+            avatar_id: 'orb',
+            accent_color: '#FFFFFF',
+            upi_id: 'updated@upi',
+          },
+        },
+      ],
+      []
+    );
+    expect(mapped.friends[0].name).toBe('Updated Name');
+
+    const mappedReqs = mapCloudSettlementRequests(me, mapped.friends, [
+      {
+        id: 'req-1',
+        initiator_user_id: me,
+        counterparty_user_id: friendUid,
+        payer_user_id: friendUid,
+        recipient_user_id: me,
+        amount_paise: 5000,
+        method: 'upi',
+        status: 'PENDING_COUNTERPARTY',
+        source_expense_id: 'exp-99',
+        split_member_user_id: friendUid,
+      },
+    ]);
+    expect(mappedReqs[0]).toMatchObject({
+      sourceExpenseId: 'exp-99',
+      splitMemberId: friendRowId,
+    });
   });
 });

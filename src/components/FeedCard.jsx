@@ -30,6 +30,10 @@ import {
   getEntryMutationPermissions,
   hasMemberVerifiedShare,
 } from '../engine/immutableLedger.js';
+import {
+  canApproveSettlementRequest,
+  canCancelSettlementRequest,
+} from '../engine/twoStepSettlement.js';
 
 function CategoryGlyph({ category, isSettlement }) {
   const iconClass = 'h-4 w-4 text-zinc-200';
@@ -69,10 +73,12 @@ function CategoryGlyph({ category, isSettlement }) {
 export function FeedCard({
   expense,
   friendsMap,
+  pendingRequests = [],
   onEdit,
   onDelete,
   onVerifyEntry,
   onSettleMemberSplit,
+  onRespondSettlementRequest,
   onSelectFriend,
   isPulsing = false,
   focusFriendId = null,
@@ -324,11 +330,25 @@ export function FeedCard({
                   !hasVerifiedShare &&
                   !isRejectedOrVoided &&
                   (awaitingIds.includes(split.memberId) || isPending);
+                const pendingSplitReq = (pendingRequests || []).find(
+                  (r) =>
+                    r.sourceExpenseId === expense.id &&
+                    r.status === 'PENDING_COUNTERPARTY' &&
+                    (r.splitMemberId === split.memberId ||
+                      (!r.splitMemberId &&
+                        (r.payerActor === split.memberId ||
+                          r.recipientActor === split.memberId)))
+                );
+                const youApproveSplitReq =
+                  pendingSplitReq && canApproveSettlementRequest(pendingSplitReq, 'you');
+                const youCanCancelSplitReq =
+                  pendingSplitReq && canCancelSettlementRequest(pendingSplitReq, 'you');
                 const canSettleThisMember =
                   !isPending &&
                   !isRejectedOrVoided &&
                   !isMemberPayer &&
                   !memberSettled &&
+                  !pendingSplitReq &&
                   (split.amountPaise || 0) > 0 &&
                   (expense.paidBy === 'you' || isMe) &&
                   Boolean(onSettleMemberSplit);
@@ -405,6 +425,51 @@ export function FeedCard({
                       >
                         {formatRupees(split.amountPaise)}
                       </span>
+
+                      {pendingSplitReq && (
+                        youApproveSplitReq && onRespondSettlementRequest ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRespondSettlementRequest(pendingSplitReq.id, 'approve');
+                              }}
+                              className="rounded-full bg-[#4ADE80] px-2.5 py-0.5 font-display text-[10.5px] font-bold text-black hover:opacity-90"
+                            >
+                              Verify Settle
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onRespondSettlementRequest(pendingSplitReq.id, 'reject');
+                              }}
+                              className="rounded-full border border-white/15 px-2 py-0.5 font-display text-[10.5px] font-medium text-zinc-300 hover:bg-white/10"
+                            >
+                              Decline
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1">
+                            <span className="rounded-full bg-amber-400/15 px-2 py-0.5 font-display text-[10px] font-semibold text-amber-300">
+                              Pending verify
+                            </span>
+                            {youCanCancelSplitReq && onRespondSettlementRequest && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onRespondSettlementRequest(pendingSplitReq.id, 'cancel');
+                                }}
+                                className="rounded-full border border-white/15 px-2 py-0.5 font-display text-[10px] text-zinc-300 hover:text-white"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                          </div>
+                        )
+                      )}
 
                       {canSettleThisMember && (
                         <button

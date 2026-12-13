@@ -15,7 +15,7 @@ export function mapCloudDataToLedger(currentUserId, dbFriends, dbExpenses) {
     }
     return {
       id: f.id,
-      name: f.name,
+      name: f.linked_profile?.display_name || f.name,
       handle: f.contact_value || '',
       avatarId: f.linked_profile?.avatar_id || f.avatar_id || 'orb',
       avatarUrl: f.linked_profile?.avatar_url || f.avatar_url || null,
@@ -174,6 +174,7 @@ export async function searchRegisteredUsers(query = '') {
     accentColor: row.accent_color || '#E4E4E7',
     contactHint: row.contact_hint || row.handle,
     alreadyAdded: Boolean(row.already_added),
+    createdAt: row.created_at || null,
   }));
 }
 
@@ -183,11 +184,15 @@ export async function completeOnboardingProfile(userId, fields) {
   const mutableFields = {
     display_name: fields.displayName.trim(),
     phone: fields.phone?.trim() || null,
-    email: fields.email?.trim() || null,
     avatar_id: fields.avatarId,
     accent_color: fields.accentColor,
     onboarded: true,
   };
+  if (fields.email?.trim()) {
+    mutableFields.email = fields.email.trim();
+  } else if (!fields.isProfileUpdate) {
+    mutableFields.email = null;
+  }
   if (fields.avatarUrl !== undefined) {
     mutableFields.avatar_url = fields.avatarUrl || null;
   }
@@ -231,6 +236,18 @@ export async function completeOnboardingProfile(userId, fields) {
     throw updateErr;
   }
 
+  // Keep Supabase auth user metadata aligned with updated display name
+  if (fields.displayName?.trim()) {
+    supabase.auth
+      .updateUser({
+        data: {
+          full_name: fields.displayName.trim(),
+          name: fields.displayName.trim(),
+        },
+      })
+      .catch(() => {});
+  }
+
   let claimedCount = 0;
   const { data: claimRes, error: claimErr } = await supabase.rpc('claim_shadow_profiles');
   if (!claimErr && typeof claimRes === 'number') {
@@ -258,7 +275,7 @@ export async function fetchCloudLedger(currentUserId) {
 
   const friendsPromise = supabase
     .from('friends')
-    .select('*, linked_profile:profiles!friends_linked_user_id_fkey(avatar_url, avatar_id, accent_color, upi_id)')
+    .select('*, linked_profile:profiles!friends_linked_user_id_fkey(display_name, avatar_url, avatar_id, accent_color, upi_id)')
     .eq('owner_id', currentUserId)
     .order('created_at', { ascending: true });
 
@@ -528,6 +545,13 @@ export function mapCloudSettlementRequests(currentUserId, mappedFriends, rows) {
       note: row.note || '',
       status: row.status,
       expenseId: row.expense_id || null,
+      sourceExpenseId: row.source_expense_id || null,
+      splitMemberId:
+        row.split_member_user_id === currentUserId
+          ? 'you'
+          : row.split_member_user_id
+            ? friendByLinkedUid.get(row.split_member_user_id) || null
+            : null,
       createdAt: row.created_at ? new Date(row.created_at).getTime() : Date.now(),
     };
   });
@@ -564,9 +588,12 @@ export async function createCloudSettlementRequest({
   txRef = null,
   utr = null,
   note = null,
+  sourceExpenseId = null,
+  splitMemberId = null,
 }) {
   if (!supabase) throw new Error('Supabase not configured');
-  const { data, error } = await supabase.rpc('create_settlement_request', {
+  const memberIsYou = splitMemberId === 'you';
+  const payload = {
     p_friend_id: friendId,
     p_amount_paise: amountPaise,
     p_method: method,
@@ -574,6 +601,45 @@ export async function createCloudSettlementRequest({
     p_tx_ref: txRef,
     p_utr: utr,
     p_note: note,
+    p_source_expense_id: sourceExpenseId,
+    p_split_member_friend_id:
+      sourceExpenseId && splitMemberId && !memberIsYou ? splitMemberId : null,
+    p_split_member_is_you: sourceExpenseId ? memberIsYou : null,
+  };
+  let { data, error } = await supabase.rpc('create_settlement_request', payload);
+  if (error && isSchemaMissingError(error) && !sourceExpenseId) {
+    const legacy = await supabase.rpc('create_settlement_request', {
+      p_friend_id: friendId,
+      p_amount_paise: amountPaise,
+      p_method: method,
+      p_payer_is_you: payerIsYou,
+      p_tx_ref: txRef,
+      p_utr: utr,
+      p_note: note,
+    });
+    data = legacy.data;
+    error = legacy.error;
+  }
+  if (error) throw error;
+  return data;
+}
+
+export async function fetchMonthlyReminderQuota() {
+  if (!supabase) return { used: 0, remaining: 15, limit: 15 };
+  const { data, error } = await supabase.rpc('get_monthly_reminder_quota');
+  if (error || !data) return { used: 0, remaining: 15, limit: 15 };
+  return {
+    used: Number(data.used) || 0,
+    remaining: Number(data.remaining ?? 15),
+    limit: Number(data.limit) || 15,
+  };
+}
+
+export async function sendCloudSettlementReminder({ friendId, customMessage = '' }) {
+  if (!supabase) throw new Error('Supabase not configured');
+  const { data, error } = await supabase.rpc('send_settlement_reminder', {
+    p_friend_id: friendId,
+    p_custom_message: customMessage?.trim() || null,
   });
   if (error) throw error;
   return data;

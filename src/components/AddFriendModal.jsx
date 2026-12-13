@@ -24,7 +24,12 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
     const timer = setTimeout(async () => {
       const results = await searchRegisteredUsers(directoryQuery);
       if (!cancelled) {
-        setDirectoryResults(results);
+        const sorted = [...results].sort((a, b) => {
+          const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          return tA - tB;
+        });
+        setDirectoryResults(sorted);
         setSearching(false);
       }
     }, 220);
@@ -94,6 +99,11 @@ export function AddFriendModal({ isOpen, onClose, onAddFriend, isCloudActive = f
             </div>
 
             <div className="flex-1 space-y-2 overflow-y-auto pb-4">
+              {!searching && directoryResults.length > 0 && (
+                <p className="px-1 text-xs text-zinc-500">
+                  {directoryResults.length} Outlays users · ordered by account creation date
+                </p>
+              )}
               {searching ? (
                 <p className="py-10 text-center text-xs text-zinc-500">Searching...</p>
               ) : directoryResults.length === 0 ? (

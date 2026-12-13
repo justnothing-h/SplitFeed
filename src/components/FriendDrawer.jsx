@@ -2,7 +2,8 @@ import React, { useState, useEffect } from 'react';
 import {
   X,
   Handshake,
-  Plus,
+  BellRing,
+  Send,
   Smartphone,
   Trash2,
   Clock,
@@ -36,14 +37,24 @@ export function FriendDrawer({
   onVerifyEntry,
   onSettleMemberSplit,
   onRemoveFriend,
-  onLogWithFriend,
+  onNotifyFriend,
+  reminderQuota = { used: 0, remaining: 15, limit: 15 },
+  isCloudActive = false,
   onEditExpense,
   onDeleteExpense,
 }) {
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifyMessage, setNotifyMessage] = useState('');
+  const [sendingNotify, setSendingNotify] = useState(false);
+  const [notifyError, setNotifyError] = useState('');
 
   useEffect(() => {
     setConfirmRemove(false);
+    setNotifyOpen(false);
+    setNotifyMessage('');
+    setNotifyError('');
+    setSendingNotify(false);
   }, [friend?.id]);
 
   if (!friend) return null;
@@ -57,6 +68,24 @@ export function FriendDrawer({
   const friendPendingRequests = (pendingRequests || []).filter(
     (r) => r.friendId === friend.id && r.status === 'PENDING_COUNTERPARTY'
   );
+
+  const remainingReminders = Math.max(0, Number(reminderQuota?.remaining ?? 15));
+  const reminderLimit = Number(reminderQuota?.limit || 15);
+  const handleSendReminder = async (e) => {
+    e.preventDefault();
+    if (!onNotifyFriend || sendingNotify || remainingReminders <= 0) return;
+    setSendingNotify(true);
+    setNotifyError('');
+    try {
+      await onNotifyFriend(friend, notifyMessage.trim());
+      setNotifyMessage('');
+      setNotifyOpen(false);
+    } catch (err) {
+      setNotifyError(err?.message || 'Could not send notification.');
+    } finally {
+      setSendingNotify(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center sm:p-4">
@@ -187,7 +216,25 @@ export function FriendDrawer({
             const payerLabel = req.payerActor === 'you' ? 'You' : friend.name;
             const receiverLabel = req.recipientActor === 'you' ? 'You' : friend.name;
 
-            return (
+            const remainingReminders = Math.max(0, Number(reminderQuota?.remaining ?? 15));
+  const reminderLimit = Number(reminderQuota?.limit || 15);
+  const handleSendReminder = async (e) => {
+    e.preventDefault();
+    if (!onNotifyFriend || sendingNotify || remainingReminders <= 0) return;
+    setSendingNotify(true);
+    setNotifyError('');
+    try {
+      await onNotifyFriend(friend, notifyMessage.trim());
+      setNotifyMessage('');
+      setNotifyOpen(false);
+    } catch (err) {
+      setNotifyError(err?.message || 'Could not send notification.');
+    } finally {
+      setSendingNotify(false);
+    }
+  };
+
+  return (
               <div
                 key={req.id}
                 className="space-y-2.5 rounded-2xl border border-white/20 bg-white/[0.05] p-3.5"
@@ -276,13 +323,88 @@ export function FriendDrawer({
 
             <button
               type="button"
-              onClick={() => onLogWithFriend(friend.id)}
-              className="brutal-btn inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-[#141418] px-4 py-3 text-sm font-semibold text-white hover:bg-white/10"
+              onClick={() => {
+                setNotifyError('');
+                setNotifyOpen((prev) => !prev);
+              }}
+              className={`brutal-btn inline-flex items-center gap-1.5 rounded-full border px-4 py-3 text-sm font-semibold transition-colors ${
+                notifyOpen
+                  ? 'border-white bg-white text-black'
+                  : 'border-white/15 bg-[#141418] text-white hover:bg-white/10'
+              }`}
             >
-              <Plus className="h-4 w-4" />
-              <span>Add</span>
+              <BellRing className="h-4 w-4" />
+              <span>Notify</span>
             </button>
           </div>
+
+          {notifyOpen && (
+            <form
+              onSubmit={handleSendReminder}
+              className="space-y-2.5 rounded-2xl border border-white/15 bg-[#121216] p-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-white">
+                  Notify {getFirstName(friend.name)} to settle
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-mono-num text-[10.5px] font-semibold ${
+                    remainingReminders > 0
+                      ? 'bg-white/10 text-zinc-200'
+                      : 'bg-red-500/15 text-[#F87171]'
+                  }`}
+                >
+                  {remainingReminders}/{reminderLimit} left this month
+                </span>
+              </div>
+
+              {isCloudActive && friend.isShadow ? (
+                <p className="text-xs text-amber-300/90">
+                  This friend hasn&apos;t joined Outlays yet, so push/in-app reminders aren&apos;t available.
+                </p>
+              ) : (
+                <>
+                  <textarea
+                    rows={2}
+                    maxLength={280}
+                    value={notifyMessage}
+                    onChange={(e) => setNotifyMessage(e.target.value)}
+                    placeholder={
+                      net > 0
+                        ? `Optional note (default: reminder for ${formatRupees(net, { rounded: true })})`
+                        : 'Optional custom message for payment settlement...'
+                    }
+                    className="w-full resize-none rounded-xl border border-white/10 bg-black px-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:border-white/30 focus:outline-none"
+                  />
+
+                  {notifyError && (
+                    <p className="text-xs text-[#F87171]">{notifyError}</p>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNotifyOpen(false);
+                        setNotifyError('');
+                      }}
+                      className="rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-zinc-300 hover:text-white"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={sendingNotify || remainingReminders <= 0}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-1.5 text-xs font-bold text-black hover:opacity-90 disabled:opacity-40"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{sendingNotify ? 'Sending...' : 'Send Notification'}</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </form>
+          )}
         </div>
 
         {/* Shared History */}
@@ -313,7 +435,25 @@ export function FriendDrawer({
                     !yourSplit.isSettled &&
                     (yourSplit.amountPaise || 0) > 0));
 
-              return (
+              const remainingReminders = Math.max(0, Number(reminderQuota?.remaining ?? 15));
+  const reminderLimit = Number(reminderQuota?.limit || 15);
+  const handleSendReminder = async (e) => {
+    e.preventDefault();
+    if (!onNotifyFriend || sendingNotify || remainingReminders <= 0) return;
+    setSendingNotify(true);
+    setNotifyError('');
+    try {
+      await onNotifyFriend(friend, notifyMessage.trim());
+      setNotifyMessage('');
+      setNotifyOpen(false);
+    } catch (err) {
+      setNotifyError(err?.message || 'Could not send notification.');
+    } finally {
+      setSendingNotify(false);
+    }
+  };
+
+  return (
                 <div key={exp.id}>
                   <p className="mb-1 px-1 font-mono-num text-[11px] text-zinc-500">
                     {exp.date}
@@ -323,6 +463,8 @@ export function FriendDrawer({
                     friendsMap={friendsMap}
                     focusFriendId={friend.id}
                     isGreyedOut={!isActiveBilateralSplit}
+                    pendingRequests={pendingRequests}
+                    onRespondSettlementRequest={onRespondSettlementRequest}
                     onEdit={onEditExpense}
                     onDelete={onDeleteExpense}
                     onVerifyEntry={onVerifyEntry}

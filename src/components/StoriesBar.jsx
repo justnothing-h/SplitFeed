@@ -19,6 +19,7 @@ export function StoriesBar({
   pulsingFriendIds = [],
   onSelectFriend,
   onResetFilter,
+  onOpenProfile,
   onOpenAddFriend,
 }) {
   const { overallNetPaise = 0, byFriend } = ledgerSummary;
@@ -45,12 +46,12 @@ export function StoriesBar({
       className="border-b border-white/[0.08] bg-black px-3.5 pb-4 pt-3 sm:px-4"
     >
       <div className="no-scrollbar flex items-start gap-4 overflow-x-auto pb-0.5 pt-0.5">
-        {/* Node 0: You */}
+        {/* Node 0: You (tapping opens Profile section) */}
         <button
           type="button"
-          onClick={onResetFilter}
+          onClick={onOpenProfile || onResetFilter}
           className="group flex w-[78px] shrink-0 flex-col items-center focus:outline-none"
-          title="View all"
+          title="Profile"
         >
           <div
             className={`relative flex h-[66px] w-[66px] items-center justify-center rounded-full p-[3px] transition-transform duration-150 group-active:scale-95 ${
