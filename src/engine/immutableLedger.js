@@ -10,6 +10,8 @@ export const ENTRY_VERIFICATION = Object.freeze({
   VOIDED: 'voided',
 });
 
+import { analyzeExpenseForYou, sortExpensesNewestFirst } from './ledger.js';
+
 export const MONTHLY_REMINDER_LIMIT = 15;
 
 /**
@@ -75,6 +77,52 @@ export function filterStoryEntriesForFriend(expenses, friendId) {
       if ((b.date || '') !== (a.date || '')) return (b.date || '').localeCompare(a.date || '');
       return (b.createdAt || 0) - (a.createdAt || 0);
     });
+}
+
+/**
+ * Filter and consistently sort expense feed entries across All, Pending, Split, Solo, and Settled.
+ */
+export function filterAndSortFeedExpenses({
+  expenses = [],
+  filterType = 'ALL',
+  showSettledExpenses = false,
+  searchQuery = '',
+  friendsMap = {},
+}) {
+  const q = String(searchQuery || '').trim().toLowerCase();
+  const filtered = (expenses || []).filter((exp) => {
+    const analysis = analyzeExpenseForYou(exp);
+    const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
+
+    if (filterType === 'SETTLED') {
+      if (!isSettled) return false;
+    } else if (filterType === 'SOLO') {
+      if (analysis.kind !== 'solo') return false;
+    } else if (filterType === 'SPLIT') {
+      if (analysis.kind !== 'split') return false;
+      if (!showSettledExpenses && isSettled) return false;
+    } else if (filterType === 'PENDING') {
+      const isPendingSplit = exp.type === 'split' && !isSettled;
+      if (exp.verificationStatus !== ENTRY_VERIFICATION.PENDING && !isPendingSplit) {
+        return false;
+      }
+    } else {
+      // ALL: hide settled entries unless nav-bar Settled toggle is turned ON
+      if (!showSettledExpenses && isSettled) return false;
+    }
+
+    if (!q) return true;
+    const titleMatch = (exp.title || '').toLowerCase().includes(q);
+    const catMatch = (exp.category || '').toLowerCase().includes(q);
+    const payerName =
+      exp.paidBy === 'you' ? 'you' : (friendsMap[exp.paidBy]?.name || '').toLowerCase();
+    const splitFriendMatch = (exp.splits || []).some((s) =>
+      (friendsMap[s.memberId]?.name || '').toLowerCase().includes(q)
+    );
+    return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
+  });
+
+  return sortExpensesNewestFirst(filtered);
 }
 
 /**

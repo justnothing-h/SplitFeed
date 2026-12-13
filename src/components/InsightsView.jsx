@@ -11,6 +11,7 @@ import {
   generateLedgerCSV,
   generateLedgerJSON,
 } from '../engine/analytics.js';
+import { generateHomepageLedgerPDF } from '../engine/pdfExport.js';
 
 function triggerDownload(content, filename, mimeType) {
   const blob = new Blob([content], { type: mimeType });
@@ -28,6 +29,7 @@ function triggerDownload(content, filename, mimeType) {
  * Monochrome Analytics & Balances View inspired by the attached reference UI.
  */
 export function InsightsView({
+  user = null,
   friends,
   expenses,
   friendsMap,
@@ -61,6 +63,19 @@ export function InsightsView({
     const stamp = new Date().toISOString().slice(0, 10);
     triggerDownload(json, `outlays-ledger-${stamp}.json`, 'application/json;charset=utf-8;');
     onExportToast?.('JSON Exported', `Downloaded outlays-ledger-${stamp}.json`);
+  };
+
+  const handleExportPDF = () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const pdfBytes = generateHomepageLedgerPDF({
+      expenses,
+      friendsMap,
+      ledgerSummary,
+      userName: user?.name || '',
+      exportedDate: stamp,
+    });
+    triggerDownload(pdfBytes, `outlays-ledger-${stamp}.pdf`, 'application/pdf');
+    onExportToast?.('PDF Exported', `Downloaded outlays-ledger-${stamp}.pdf`);
   };
 
   return (
@@ -221,13 +236,21 @@ export function InsightsView({
       )}
 
       {/* Minimal Export Bar */}
-      <div className="brutal-card flex items-center justify-between gap-3 rounded-[22px] p-4">
+      <div className="brutal-card flex flex-wrap items-center justify-between gap-3 rounded-[22px] p-4">
         <span className="text-sm font-medium text-zinc-300">Export ledger</span>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportPDF}
+            className="brutal-btn inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>PDF</span>
+          </button>
           <button
             type="button"
             onClick={handleExportCSV}
-            className="brutal-btn inline-flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-bold text-black"
+            className="brutal-btn inline-flex items-center gap-1.5 rounded-full border border-white/15 px-4 py-2 text-xs font-semibold text-white hover:bg-white/10"
           >
             <Download className="h-3.5 w-3.5" />
             <span>CSV</span>

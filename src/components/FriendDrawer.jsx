@@ -13,7 +13,7 @@ import {
 import { FunkyLogo } from './FunkyLogo.jsx';
 import { FeedCard } from './FeedCard.jsx';
 import { formatRupees } from '../engine/ledger.js';
-import { countsTowardBalance } from '../engine/immutableLedger.js';
+import { countsTowardBalance, getFirstName } from '../engine/immutableLedger.js';
 import {
   canApproveSettlementRequest,
   canCancelSettlementRequest,

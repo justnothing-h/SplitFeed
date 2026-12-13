@@ -359,13 +359,26 @@ export function computeLedgerSummary(friends, expenses) {
 }
 
 /**
+ * Sort expenses consistently newest-first by date, createdAt, time, and id.
+ */
+export function sortExpensesNewestFirst(expenses) {
+  return [...(expenses || [])].sort((a, b) => {
+    const dA = a?.date || '';
+    const dB = b?.date || '';
+    if (dB !== dA) return dB.localeCompare(dA);
+    const cDiff = (Number(b?.createdAt) || 0) - (Number(a?.createdAt) || 0);
+    if (cDiff !== 0) return cDiff;
+    const tDiff = String(b?.time || '').localeCompare(String(a?.time || ''));
+    if (tDiff !== 0) return tDiff;
+    return String(b?.id || '').localeCompare(String(a?.id || ''));
+  });
+}
+
+/**
  * Group expenses by YYYY-MM-DD in reverse chronological order and compute each day's True Spend.
  */
 export function groupExpensesByDate(expenses) {
-  const sorted = [...expenses].sort((a, b) => {
-    if (b.date !== a.date) return b.date.localeCompare(a.date);
-    return (b.createdAt || 0) - (a.createdAt || 0);
-  });
+  const sorted = sortExpensesNewestFirst(expenses);
 
   const groups = [];
   const groupIndex = new Map();

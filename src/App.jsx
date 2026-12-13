@@ -20,7 +20,6 @@ import {
   groupExpensesByDate,
   formatDateShort,
   formatRupees,
-  analyzeExpenseForYou,
 } from './engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
@@ -34,6 +33,7 @@ import {
   sortFriendsByBalanceAmount,
   getFirstName,
   filterStoryEntriesForFriend,
+  filterAndSortFeedExpenses,
   MONTHLY_REMINDER_LIMIT,
 } from './engine/immutableLedger.js';
 import {
@@ -702,56 +702,35 @@ export default function App() {
     [friends, expenses]
   );
 
-  const filteredExpenses = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return expenses.filter((exp) => {
-      const analysis = analyzeExpenseForYou(exp);
-      const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
-      // Settled expenses stay tucked aside unless the nav-bar Settled toggle is turned on
-      if (isSettled) return false;
-      if (filterType === 'SOLO' && analysis.kind !== 'solo') return false;
-      if (filterType === 'SPLIT' && analysis.kind !== 'split') return false;
-      if (
-        filterType === 'PENDING' &&
-        exp.verificationStatus !== ENTRY_VERIFICATION.PENDING &&
-        !(exp.type === 'split' && !isSettled)
-      ) {
-        return false;
-      }
+  const filteredExpenses = useMemo(
+    () =>
+      filterAndSortFeedExpenses({
+        expenses,
+        filterType,
+        showSettledExpenses,
+        searchQuery,
+        friendsMap,
+      }),
+    [expenses, filterType, showSettledExpenses, searchQuery, friendsMap]
+  );
 
-      if (!q) return true;
-      const titleMatch = (exp.title || '').toLowerCase().includes(q);
-      const catMatch = (exp.category || '').toLowerCase().includes(q);
-      const payerName =
-        exp.paidBy === 'you' ? 'you' : (friendsMap[exp.paidBy]?.name || '').toLowerCase();
-      const splitFriendMatch = (exp.splits || []).some((s) =>
-        (friendsMap[s.memberId]?.name || '').toLowerCase().includes(q)
-      );
-      return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
-    });
-  }, [expenses, filterType, searchQuery, friendsMap]);
+  const settledCount = useMemo(
+    () =>
+      expenses.filter(
+        (exp) => exp.type === 'settlement' || isExpenseFullySettled(exp)
+      ).length,
+    [expenses]
+  );
 
-  const settledExpensesList = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return expenses
-      .filter((exp) => {
-        const isSettled = exp.type === 'settlement' || isExpenseFullySettled(exp);
-        if (!isSettled) return false;
-        if (!q) return true;
-        const titleMatch = (exp.title || '').toLowerCase().includes(q);
-        const catMatch = (exp.category || '').toLowerCase().includes(q);
-        const payerName =
-          exp.paidBy === 'you' ? 'you' : (friendsMap[exp.paidBy]?.name || '').toLowerCase();
-        const splitFriendMatch = (exp.splits || []).some((s) =>
-          (friendsMap[s.memberId]?.name || '').toLowerCase().includes(q)
-        );
-        return titleMatch || catMatch || payerName.includes(q) || splitFriendMatch;
-      })
-      .sort((a, b) => {
-        if ((b.date || '') !== (a.date || '')) return (b.date || '').localeCompare(a.date || '');
-        return (b.createdAt || 0) - (a.createdAt || 0);
-      });
-  }, [expenses, searchQuery, friendsMap]);
+  const isSettledToggleOn = showSettledExpenses || filterType === 'SETTLED';
+  const handleToggleSettledNav = () => {
+    if (filterType === 'SETTLED') {
+      setFilterType('ALL');
+      setShowSettledExpenses(false);
+    } else {
+      setShowSettledExpenses((prev) => !prev);
+    }
+  };
 
   const localReminderQuota = useMemo(() => {
     const now = new Date();
@@ -1784,16 +1763,16 @@ export default function App() {
             </span>
             <button
               type="button"
-              onClick={() => setShowSettledExpenses((prev) => !prev)}
-              aria-pressed={showSettledExpenses}
+              onClick={handleToggleSettledNav}
+              aria-pressed={isSettledToggleOn}
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                showSettledExpenses
+                isSettledToggleOn
                   ? 'border-white bg-white text-black'
                   : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:border-white/30 hover:text-white'
               }`}
             >
               <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-              <span>Settled ({settledExpensesList.length})</span>
+              <span>Settled ({settledCount})</span>
             </button>
           </div>
 
@@ -1806,10 +1785,10 @@ export default function App() {
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setShowSettledExpenses((prev) => !prev)}
-                aria-pressed={showSettledExpenses}
+                onClick={handleToggleSettledNav}
+                aria-pressed={isSettledToggleOn}
                 className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                  showSettledExpenses
+                  isSettledToggleOn
                     ? 'border-white bg-white text-black'
                     : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:text-white'
                 }`}
@@ -2006,6 +1985,7 @@ export default function App() {
                       { id: 'PENDING', label: 'Pending' },
                       { id: 'SPLIT', label: 'Split' },
                       { id: 'SOLO', label: 'Solo' },
+                      { id: 'SETTLED', label: 'Settled' },
                     ].map((pill) => {
                       const active = filterType === pill.id;
                       return (
@@ -2046,48 +2026,6 @@ export default function App() {
                     )}
                   </div>
                 </section>
-
-                {/* Settled Expenses Section (shown ONLY when Settled toggle in nav bar right side is ON) */}
-                {showSettledExpenses && (
-                  <section aria-label="Settled Expenses" className="mt-4 space-y-2.5 px-4">
-                    <div className="flex items-center justify-between px-1">
-                      <span className="font-display text-xs font-semibold uppercase tracking-wider text-[#4ADE80]">
-                        Settled Expenses ({settledExpensesList.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setShowSettledExpenses(false)}
-                        className="text-xs text-zinc-400 hover:text-white"
-                      >
-                        Hide
-                      </button>
-                    </div>
-                    {settledExpensesList.length === 0 ? (
-                      <div className="rounded-2xl border border-dashed border-white/10 p-5 text-center text-xs text-zinc-500">
-                        No settled expenses yet.
-                      </div>
-                    ) : (
-                      <div className="space-y-2.5">
-                        {settledExpensesList.map((expense) => (
-                          <FeedCard
-                            key={expense.id}
-                            expense={expense}
-                            friendsMap={friendsMap}
-                            pendingRequests={pendingSettlementRequests}
-                            showDateBadge
-                            isPulsing={pulsingExpenseIds.includes(expense.id)}
-                            onEdit={openEditExpense}
-                            onDelete={handleDeleteExpense}
-                            onVerifyEntry={handleVerifyEntry}
-                            onSettleMemberSplit={handleSettleMemberSplit}
-                            onRespondSettlementRequest={handleRespondSettlementRequest}
-                            onSelectFriend={(fid) => setDrawerFriendId(fid)}
-                          />
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
 
                 {/* Pinned Verification Requests (shown at top until Verified or Declined) */}
                 {topVerificationExpenses.length > 0 && (
@@ -2166,6 +2104,7 @@ export default function App() {
               </>
             ) : activeTab === 'insights' ? (
               <InsightsView
+                user={user}
                 friends={friends}
                 expenses={expenses}
                 friendsMap={friendsMap}

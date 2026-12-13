@@ -13,6 +13,7 @@ import {
   hasMemberVerifiedShare,
   reconcileSettledSplitsForFriend,
   filterStoryEntriesForFriend,
+  filterAndSortFeedExpenses,
   MONTHLY_REMINDER_LIMIT,
 } from './immutableLedger.js';
 
@@ -300,5 +301,91 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
       'paid-by-friend',
     ]);
     expect(MONTHLY_REMINDER_LIMIT).toBe(15);
+  });
+
+  it('filters and sorts All, Pending, Split, Solo, and Settled entries consistently', () => {
+    const sample = [
+      {
+        id: 'old-solo',
+        title: 'Metro',
+        type: 'solo',
+        date: '2026-12-08',
+        createdAt: 100,
+        paidBy: 'you',
+        totalPaise: 4000,
+        splits: [{ memberId: 'you', amountPaise: 4000 }],
+      },
+      {
+        id: 'settled-1',
+        title: 'Kartavya -> You',
+        type: 'settlement',
+        date: '2026-12-10',
+        createdAt: 200,
+        paidBy: 'f1',
+        recipientId: 'you',
+        totalPaise: 5000,
+        splits: [],
+      },
+      {
+        id: 'open-split',
+        title: 'Lunch',
+        type: 'split',
+        date: '2026-12-12',
+        createdAt: 300,
+        paidBy: 'you',
+        totalPaise: 20000,
+        verificationStatus: ENTRY_VERIFICATION.PENDING,
+        splits: [
+          { memberId: 'you', amountPaise: 10000, isSettled: false },
+          { memberId: 'f1', amountPaise: 10000, isSettled: false },
+        ],
+      },
+      {
+        id: 'settled-split',
+        title: 'Snacks',
+        type: 'split',
+        date: '2026-12-11',
+        createdAt: 250,
+        paidBy: 'you',
+        totalPaise: 10000,
+        verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+        splits: [
+          { memberId: 'you', amountPaise: 5000, isSettled: false },
+          { memberId: 'f1', amountPaise: 5000, isSettled: true },
+        ],
+      },
+    ];
+
+    // Default All excludes settled entries and sorts newest first
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'ALL', showSettledExpenses: false }).map(
+        (e) => e.id
+      )
+    ).toEqual(['open-split', 'old-solo']);
+
+    // Show settled toggle includes settled entries sorted in respective dates
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'ALL', showSettledExpenses: true }).map(
+        (e) => e.id
+      )
+    ).toEqual(['open-split', 'settled-split', 'settled-1', 'old-solo']);
+
+    // Settled pill shows strictly settled entries sorted newest first
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'SETTLED' }).map((e) => e.id)
+    ).toEqual(['settled-split', 'settled-1']);
+
+    // Pending / Split / Solo pills sort cleanly
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'PENDING' }).map((e) => e.id)
+    ).toEqual(['open-split']);
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'SPLIT', showSettledExpenses: true }).map(
+        (e) => e.id
+      )
+    ).toEqual(['open-split', 'settled-split']);
+    expect(
+      filterAndSortFeedExpenses({ expenses: sample, filterType: 'SOLO' }).map((e) => e.id)
+    ).toEqual(['old-solo']);
   });
 });

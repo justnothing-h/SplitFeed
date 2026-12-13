@@ -9,6 +9,7 @@ import {
   evaluateSettlementGate,
   getAvailableMonths,
 } from './analytics.js';
+import { generateHomepageLedgerPDF } from './pdfExport.js';
 
 describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
   const friends = [
@@ -195,5 +196,35 @@ describe('SplitFeed Phase 4 Analytics & Export Engine', () => {
         providerVerified: true,
       }).allowed
     ).toBe(true);
+  });
+
+  it('exports a valid PDF containing homepage summary and date-grouped entries', () => {
+    const friendsMap = {
+      ashwani: { id: 'ashwani', name: 'Ashwani' },
+      siddh: { id: 'siddh', name: 'Siddh S.' },
+    };
+    const pdfBytes = generateHomepageLedgerPDF({
+      expenses,
+      friendsMap,
+      ledgerSummary: {
+        myTrueSpendPaise: 15000,
+        totalToReceivePaise: 20000,
+        totalToPayPaise: 0,
+        overallNetPaise: 20000,
+      },
+      userName: 'Harshit',
+      exportedDate: '2026-12-13',
+    });
+
+    expect(pdfBytes).toBeInstanceOf(Uint8Array);
+    const pdfText = new TextDecoder('latin1').decode(pdfBytes);
+    expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+    expect(pdfText.trim().endsWith('%%EOF')).toBe(true);
+    expect(pdfText).toContain('Outlays Ledger');
+    expect(pdfText).toContain('SPENT');
+    expect(pdfText).toContain('OWED');
+    expect(pdfText).toContain('YOU OWE');
+    expect(pdfText).toContain('Waffles');
+    expect(pdfText).toContain('28 Nov 2026');
   });
 });
