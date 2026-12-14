@@ -12,6 +12,7 @@ import {
   getEntryMutationPermissions,
   hasMemberVerifiedShare,
   reconcileSettledSplitsForFriend,
+  deleteExpenseReconcilingSettlements,
   filterStoryEntriesForFriend,
   filterAndSortFeedExpenses,
   MONTHLY_REMINDER_LIMIT,
@@ -387,5 +388,100 @@ describe('Outlays Immutable Mutual Verification Engine', () => {
     expect(
       filterAndSortFeedExpenses({ expenses: sample, filterType: 'SOLO' }).map((e) => e.id)
     ).toEqual(['old-solo']);
+  });
+
+  it('deletes or decrements linked settlements when deleting a settled expense so balances stay accurate', () => {
+    const split1 = {
+      id: 'split-1',
+      type: 'split',
+      title: 'Movie',
+      totalPaise: 100000,
+      paidBy: 'you',
+      date: '2026-12-10',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [
+        { memberId: 'you', amountPaise: 50000, isSettled: false, settledAt: null },
+        { memberId: 'himanshu', amountPaise: 50000, isSettled: true, settledAt: '2026-12-11T10:00:00Z', settlementExpenseId: 'settle-1' },
+      ],
+    };
+    const settlement1 = {
+      id: 'settle-1',
+      type: 'settlement',
+      title: 'Himanshu settled Movie',
+      totalPaise: 50000,
+      paidBy: 'himanshu',
+      recipientId: 'you',
+      date: '2026-12-11',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [],
+    };
+    const openSplit = {
+      id: 'open-1',
+      type: 'split',
+      title: 'Lunch',
+      totalPaise: 40000,
+      paidBy: 'you',
+      date: '2026-12-12',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [
+        { memberId: 'you', amountPaise: 20000, isSettled: false, settledAt: null },
+        { memberId: 'himanshu', amountPaise: 20000, isSettled: false, settledAt: null },
+      ],
+    };
+
+    const friends = [{ id: 'himanshu', name: 'Himanshu Chaturvedi' }];
+    const afterSingleDelete = deleteExpenseReconcilingSettlements(
+      [split1, settlement1, openSplit],
+      'split-1'
+    );
+    expect(afterSingleDelete.map((e) => e.id)).toEqual(['open-1']);
+    const summaryAfterSingle = computeLedgerSummary(friends, afterSingleDelete);
+    expect(summaryAfterSingle.byFriend.himanshu.netPaise).toBe(20000);
+
+    // Batch settlement covering two splits: deleting one decrements the settlement total
+    const batchSplitA = {
+      id: 'batch-a',
+      type: 'split',
+      title: 'Coffee',
+      totalPaise: 60000,
+      paidBy: 'you',
+      date: '2026-12-09',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [
+        { memberId: 'you', amountPaise: 30000, isSettled: false, settledAt: null },
+        { memberId: 'himanshu', amountPaise: 30000, isSettled: true, settledAt: '2026-12-11T10:00:00Z', settlementExpenseId: 'settle-batch' },
+      ],
+    };
+    const batchSplitB = {
+      id: 'batch-b',
+      type: 'split',
+      title: 'Dinner',
+      totalPaise: 80000,
+      paidBy: 'you',
+      date: '2026-12-10',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [
+        { memberId: 'you', amountPaise: 40000, isSettled: false, settledAt: null },
+        { memberId: 'himanshu', amountPaise: 40000, isSettled: true, settledAt: '2026-12-11T10:00:00Z', settlementExpenseId: 'settle-batch' },
+      ],
+    };
+    const batchSettlement = {
+      id: 'settle-batch',
+      type: 'settlement',
+      title: 'Himanshu settled',
+      totalPaise: 70000,
+      paidBy: 'himanshu',
+      recipientId: 'you',
+      date: '2026-12-11',
+      verificationStatus: ENTRY_VERIFICATION.VERIFIED,
+      splits: [],
+    };
+    const afterBatchDelete = deleteExpenseReconcilingSettlements(
+      [batchSplitA, batchSplitB, batchSettlement],
+      'batch-a'
+    );
+    expect(afterBatchDelete.find((e) => e.id === 'settle-batch')?.totalPaise).toBe(40000);
+    const summaryAfterBatch = computeLedgerSummary(friends, afterBatchDelete);
+    expect(summaryAfterBatch.byFriend.himanshu.netPaise).toBe(0);
   });
 });

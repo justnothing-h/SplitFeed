@@ -225,6 +225,7 @@ export function reconcileSettledSplitsForFriend({
   amountPaise,
   summaryText = '',
   settledAt = Date.now(),
+  settlementId = null,
 }) {
   if (!Array.isArray(expenses) || !friendId || !amountPaise) return expenses || [];
 
@@ -279,7 +280,12 @@ export function reconcileSettledSplitsForFriend({
 
       if (fullySquaredUp) {
         changed = true;
-        return { ...s, isSettled: true, settledAt };
+        return {
+          ...s,
+          isSettled: true,
+          settledAt,
+          ...(settlementId ? { settlementExpenseId: settlementId } : {}),
+        };
       }
 
       const isDirectionalMatch =
@@ -287,7 +293,12 @@ export function reconcileSettledSplitsForFriend({
       if (isDirectionalMatch && s.amountPaise <= remaining) {
         remaining -= s.amountPaise;
         changed = true;
-        return { ...s, isSettled: true, settledAt };
+        return {
+          ...s,
+          isSettled: true,
+          settledAt,
+          ...(settlementId ? { settlementExpenseId: settlementId } : {}),
+        };
       }
       return s;
     });
@@ -317,6 +328,41 @@ export function reconcileSettledSplitsForFriend({
 
   if (settledExpenseUpdates.size === 0) return expenses;
   return expenses.map((exp) => settledExpenseUpdates.get(exp.id) || exp);
+}
+
+/**
+ * Remove an expense while also removing or reducing any linked settlement entries
+ * covering its already-settled split shares, so deleting a settled split never swings
+ * the remaining net balance in reverse.
+ */
+export function deleteExpenseReconcilingSettlements(expenses, expenseId) {
+  const list = expenses || [];
+  const target = list.find((e) => e.id === expenseId);
+  if (!target) return list;
+
+  const deductBySettleId = new Map();
+  for (const s of target.splits || []) {
+    if (
+      s.isSettled &&
+      s.settlementExpenseId &&
+      s.memberId !== target.paidBy &&
+      (s.amountPaise || 0) > 0
+    ) {
+      deductBySettleId.set(
+        s.settlementExpenseId,
+        (deductBySettleId.get(s.settlementExpenseId) || 0) + s.amountPaise
+      );
+    }
+  }
+
+  return list
+    .filter((e) => e.id !== expenseId)
+    .flatMap((e) => {
+      if (e.type !== 'settlement' || !deductBySettleId.has(e.id)) return [e];
+      const deduct = deductBySettleId.get(e.id);
+      if ((e.totalPaise || 0) <= deduct) return [];
+      return [{ ...e, totalPaise: e.totalPaise - deduct }];
+    });
 }
 
 /**

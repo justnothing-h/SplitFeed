@@ -452,6 +452,19 @@ export function formatDateShort(dateStr) {
 }
 
 /**
+ * True when YYYY-MM-DD `dateStr` is strictly older than `days` calendar days before `todayStr`.
+ */
+export function isDateOlderThanDays(dateStr, todayStr, days = 7) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr || '') || !/^\d{4}-\d{2}-\d{2}$/.test(todayStr || '')) {
+    return false;
+  }
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [ty, tm, td] = todayStr.split('-').map(Number);
+  const diffDays = (Date.UTC(ty, tm - 1, td) - Date.UTC(y, m - 1, d)) / 86400000;
+  return diffDays > days;
+}
+
+/**
  * Format YYYY-MM-DD into sticky header label like "TODAY • 28 NOV 2026"
  */
 export function formatDateHeader(dateStr, todayStr) {

@@ -12,7 +12,8 @@ import {
   CheckCircle2,
   XCircle,
   Download,
-  Check,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { getLocalTodayISO } from './data/constants.js';
 import {
@@ -20,6 +21,7 @@ import {
   groupExpensesByDate,
   formatDateShort,
   formatRupees,
+  isDateOlderThanDays,
 } from './engine/ledger.js';
 import {
   ENTRY_VERIFICATION,
@@ -30,6 +32,7 @@ import {
   canCancelPendingEntry,
   getEntryMutationPermissions,
   reconcileSettledSplitsForFriend,
+  deleteExpenseReconcilingSettlements,
   sortFriendsByBalanceAmount,
   getFirstName,
   filterStoryEntriesForFriend,
@@ -193,8 +196,8 @@ export default function App() {
 
   // Navigation & filter state
   const [activeTab, setActiveTab] = useState('feed'); // 'feed' | 'friends'
-  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'PENDING' | 'SPLIT' | 'SOLO'
-  const [showSettledExpenses, setShowSettledExpenses] = useState(false);
+  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'PENDING' | 'SPLIT' | 'SOLO' | 'SETTLED'
+  const [collapsedDateOverrides, setCollapsedDateOverrides] = useState({});
   const [searchQuery, setSearchQuery] = useState('');
   const [drawerFriendId, setDrawerFriendId] = useState(null);
   const [cloudReminderQuota, setCloudReminderQuota] = useState({
@@ -707,30 +710,23 @@ export default function App() {
       filterAndSortFeedExpenses({
         expenses,
         filterType,
-        showSettledExpenses,
         searchQuery,
         friendsMap,
       }),
-    [expenses, filterType, showSettledExpenses, searchQuery, friendsMap]
+    [expenses, filterType, searchQuery, friendsMap]
   );
 
-  const settledCount = useMemo(
-    () =>
-      expenses.filter(
-        (exp) => exp.type === 'settlement' || isExpenseFullySettled(exp)
-      ).length,
-    [expenses]
+  const todayISO = getLocalTodayISO();
+  const toggleDateGroup = useCallback(
+    (dateStr) => {
+      setCollapsedDateOverrides((prev) => {
+        const currentCollapsed =
+          prev[dateStr] ?? isDateOlderThanDays(dateStr, todayISO, 7);
+        return { ...prev, [dateStr]: !currentCollapsed };
+      });
+    },
+    [todayISO]
   );
-
-  const isSettledToggleOn = showSettledExpenses || filterType === 'SETTLED';
-  const handleToggleSettledNav = () => {
-    if (filterType === 'SETTLED') {
-      setFilterType('ALL');
-      setShowSettledExpenses(false);
-    } else {
-      setShowSettledExpenses((prev) => !prev);
-    }
-  };
 
   const localReminderQuota = useMemo(() => {
     const now = new Date();
@@ -978,7 +974,7 @@ export default function App() {
         setCloudSyncing(false);
       }
     } else {
-      setLocalExpenses((prev) => prev.filter((e) => e.id !== expenseId));
+      setLocalExpenses((prev) => deleteExpenseReconcilingSettlements(prev, expenseId));
     }
 
     if (target) {
@@ -1305,6 +1301,7 @@ export default function App() {
           recipientActor: req.recipientActor,
           amountPaise: req.amountPaise,
           summaryText: `Settled ${formatRupees(req.amountPaise)} (${methodLabel}) • ${formattedTime}`,
+          settlementId: settlement.id,
         })
       );
     }
@@ -1752,7 +1749,7 @@ export default function App() {
 
         {/* Main Adaptive Shell */}
         <div className="relative flex min-h-[100dvh] w-full flex-1 flex-col bg-black sm:max-w-xl md:max-w-2xl sm:min-h-[calc(100dvh-2rem)] sm:rounded-[28px] sm:border sm:border-white/[0.08] lg:min-h-[calc(100dvh-3rem)]">
-          {/* Desktop Top Utility Bar with Settled Toggle on Right */}
+          {/* Desktop Top Utility Bar */}
           <div className="hidden lg:flex items-center justify-between border-b border-white/[0.08] px-5 py-3">
             <span className="font-display text-sm font-semibold text-zinc-400">
               {activeTab === 'feed'
@@ -1761,19 +1758,6 @@ export default function App() {
                   ? 'Insights'
                   : 'Friends'}
             </span>
-            <button
-              type="button"
-              onClick={handleToggleSettledNav}
-              aria-pressed={isSettledToggleOn}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                isSettledToggleOn
-                  ? 'border-white bg-white text-black'
-                  : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:border-white/30 hover:text-white'
-              }`}
-            >
-              <Check className="h-3.5 w-3.5" strokeWidth={2.4} />
-              <span>Settled ({settledCount})</span>
-            </button>
           </div>
 
           {/* Mobile & Tablet Header */}
@@ -1783,21 +1767,6 @@ export default function App() {
             </h1>
 
             <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={handleToggleSettledNav}
-                aria-pressed={isSettledToggleOn}
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                  isSettledToggleOn
-                    ? 'border-white bg-white text-black'
-                    : 'border-white/15 bg-white/[0.04] text-zinc-300 hover:text-white'
-                }`}
-                title="Toggle settled expenses"
-              >
-                <Check className="h-3 w-3" strokeWidth={2.5} />
-                <span>Settled</span>
-              </button>
-
               <button
                 type="button"
                 onClick={() => setNotifModalOpen(true)}
@@ -2069,36 +2038,57 @@ export default function App() {
                       </button>
                     </div>
                   ) : (
-                    groupedFeed.map((group) => (
-                      <div key={group.date} className="space-y-2.5">
-                        <div className="sticky top-[56px] z-10 flex items-center justify-between bg-black/95 px-1 py-1.5 backdrop-blur lg:top-0">
-                          <span className="font-display text-sm font-semibold text-zinc-300">
-                            {formatDateShort(group.date)}
-                          </span>
-                          <span className="font-mono-num text-xs text-zinc-500">
-                            {formatRupees(group.dayTrueSpendPaise, { rounded: true })}
-                          </span>
-                        </div>
+                    groupedFeed.map((group) => {
+                      const isOlder = isDateOlderThanDays(group.date, todayISO, 7);
+                      const isCollapsed = searchQuery.trim()
+                        ? false
+                        : (collapsedDateOverrides[group.date] ?? isOlder);
+                      return (
+                        <div key={group.date} className="space-y-2.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleDateGroup(group.date)}
+                            aria-expanded={!isCollapsed}
+                            className="sticky top-[56px] z-10 flex w-full items-center justify-between rounded-xl bg-black/95 px-1 py-1.5 text-left backdrop-blur transition-colors hover:bg-white/[0.04] lg:top-0"
+                          >
+                            <span className="flex items-center gap-2 font-display text-sm font-semibold text-zinc-300">
+                              {isCollapsed ? (
+                                <ChevronRight className="h-4 w-4 text-zinc-500" />
+                              ) : (
+                                <ChevronDown className="h-4 w-4 text-zinc-500" />
+                              )}
+                              <span>{formatDateShort(group.date)}</span>
+                              <span className="rounded-full bg-white/[0.07] px-2 py-0.5 font-mono-num text-[10px] font-medium text-zinc-400">
+                                {group.items.length}
+                              </span>
+                            </span>
+                            <span className="font-mono-num text-xs text-zinc-500">
+                              {formatRupees(group.dayTrueSpendPaise, { rounded: true })}
+                            </span>
+                          </button>
 
-                        <div className="space-y-2.5">
-                          {group.items.map((expense) => (
-                            <FeedCard
-                              key={expense.id}
-                              expense={expense}
-                              friendsMap={friendsMap}
-                              pendingRequests={pendingSettlementRequests}
-                              isPulsing={pulsingExpenseIds.includes(expense.id)}
-                              onEdit={openEditExpense}
-                              onDelete={handleDeleteExpense}
-                              onVerifyEntry={handleVerifyEntry}
-                              onSettleMemberSplit={handleSettleMemberSplit}
-                              onRespondSettlementRequest={handleRespondSettlementRequest}
-                              onSelectFriend={(fid) => setDrawerFriendId(fid)}
-                            />
-                          ))}
+                          {!isCollapsed && (
+                            <div className="space-y-2.5">
+                              {group.items.map((expense) => (
+                                <FeedCard
+                                  key={expense.id}
+                                  expense={expense}
+                                  friendsMap={friendsMap}
+                                  pendingRequests={pendingSettlementRequests}
+                                  isPulsing={pulsingExpenseIds.includes(expense.id)}
+                                  onEdit={openEditExpense}
+                                  onDelete={handleDeleteExpense}
+                                  onVerifyEntry={handleVerifyEntry}
+                                  onSettleMemberSplit={handleSettleMemberSplit}
+                                  onRespondSettlementRequest={handleRespondSettlementRequest}
+                                  onSelectFriend={(fid) => setDrawerFriendId(fid)}
+                                />
+                              ))}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))
+                      );
+                    })
                   )}
                 </section>
               </>

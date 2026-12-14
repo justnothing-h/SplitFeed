@@ -8,6 +8,7 @@ import {
   recalculateExactSplitsAfterEdit,
   computeLedgerSummary,
   findPotentialDuplicate,
+  isDateOlderThanDays,
 } from './ledger.js';
 
 describe('SplitFeed Integer Paise Engine', () => {
@@ -194,5 +195,14 @@ describe('SplitFeed Integer Paise Engine', () => {
       existing
     );
     expect(nonDup).toBeNull();
+  });
+
+  it('detects dates strictly older than 7 days for journal collapsing', () => {
+    expect(isDateOlderThanDays('2026-12-14', '2026-12-14', 7)).toBe(false);
+    expect(isDateOlderThanDays('2026-12-08', '2026-12-14', 7)).toBe(false);
+    expect(isDateOlderThanDays('2026-12-07', '2026-12-14', 7)).toBe(false);
+    expect(isDateOlderThanDays('2026-12-06', '2026-12-14', 7)).toBe(true);
+    expect(isDateOlderThanDays('2026-11-30', '2026-12-14', 7)).toBe(true);
+    expect(isDateOlderThanDays('', '2026-12-14', 7)).toBe(false);
   });
 });
